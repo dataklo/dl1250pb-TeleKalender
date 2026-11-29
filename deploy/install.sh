@@ -25,8 +25,11 @@ exec {installer_lock}>>/run/sondercall-installer.lock
 flock -n "$installer_lock" || fail 'Es läuft bereits eine Installation.'
 
 apt-get update
-apt-get install -y git python3 python3-venv sudo ca-certificates curl openssl espeak-ng sox openssh-client nginx
+apt-get install -y git python3 python3-venv sudo ca-certificates curl openssl espeak-ng sox openssh-client nginx bzip2 libgomp1
 "$src/deploy/install-asterisk.sh"
+if ! "$src/deploy/install-voice.sh"; then
+    printf '%s\n' 'Die Piper-Stimme konnte nicht installiert werden. Bis zur Installation verwendet das Telefonmenü eSpeak.' >&2
+fi
 getent group sondercall >/dev/null || groupadd --system sondercall
 getent group asterisk >/dev/null || groupadd --system asterisk
 id asterisk >/dev/null 2>&1 || useradd --system --gid asterisk --home-dir /var/lib/asterisk --shell /usr/sbin/nologin asterisk

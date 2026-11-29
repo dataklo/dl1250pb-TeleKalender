@@ -9,6 +9,7 @@ from pathlib import Path
 from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from .calendar_diagnostics import last_failure as last_calendar_failure
 from .notifications import email_address
 from .operator_settings import parse_preferences, store_preferences
 from .settings import Settings, callsign
@@ -16,6 +17,7 @@ from .sip_configuration import read_request as read_sip_request, read_result as 
 from .sip_status import read_status as sip_status
 from .storage import Maintenance, admission, db, lock, normalize
 from .system_status import configured, connections, mail_counts, services
+from .voice import MODEL
 
 
 def create_app(settings=None):
@@ -134,8 +136,13 @@ def create_app(settings=None):
 
     @app.get("/status")
     def status():
+        active = current_settings()
+        failure = last_calendar_failure(settings.state)
+        if failure:
+            failure["at"] = datetime.fromtimestamp(failure["at"], active.tz).strftime("%d.%m.%Y %H:%M:%S %Z")
         return render_template("status.html", services=services(), sip=sip_status(),
-                               mail=mail_counts(settings), setup=configured(current_settings()),
+                               mail=mail_counts(settings), setup=configured(active), calendar_failure=failure,
+                               piper_model=MODEL.is_file() and MODEL.with_suffix(".onnx.json").is_file(),
                                checked=session.get("status_check"), commit=commit, version=version)
 
     @app.post("/status")

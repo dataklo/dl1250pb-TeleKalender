@@ -59,7 +59,6 @@ def process(settings, *, store_factory=None, sender=send, timestamp=None):
     if not settings.smtp_host or not settings.smtp_from:
         return
     now = int(time.time()) if timestamp is None else timestamp
-    factory = store_factory or CalDAVStore
     try:
         with admission(settings, "admin"), lock(settings.state, "mail", blocking=False):
             with db(settings.db) as connection:
@@ -72,7 +71,12 @@ def process(settings, *, store_factory=None, sender=send, timestamp=None):
                     if row["ends"] <= now or (row["kind"] == "reminder" and row["starts"] <= now):
                         outcome = "discarded"
                     else:
-                        payload = factory(settings).read(row["uid"])
+                        if store_factory is None:
+                            window = (datetime.fromtimestamp(row["starts"], UTC),
+                                      datetime.fromtimestamp(row["ends"], UTC))
+                            payload = CalDAVStore(settings).read(row["uid"], window=window)
+                        else:
+                            payload = store_factory(settings).read(row["uid"])
                         if payload is None:
                             postpone(settings, row, now)
                             continue

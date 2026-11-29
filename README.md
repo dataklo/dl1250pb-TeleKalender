@@ -2,7 +2,7 @@
 
 Berechtigte Funkamateure reservieren DL1250PB per Telefon. Asterisk führt auf Deutsch durch die DTMF-Eingabe. Nextcloud speichert die verbindlichen Buchungen. Die interne Webverwaltung pflegt Rufnummern, Rufzeichen, E-Mail-Adressen und Software-Updates.
 
-**Für Anrufende:** Von einer freigegebenen Rufnummer anrufen, mit `9` eine Aktivierung beginnen und den Zeitraum am Ende mit `1` bestätigen. DL1250PB darf erst nach Eingang der Bestätigung per E-Mail genutzt werden. Änderungen und Stornierungen gehen an [qso@dl1250pb.de](mailto:qso@dl1250pb.de). [Öffentlicher Kalender](https://dl1250pb.de/#kalender)
+**Für Anrufende:** Von einer freigegebenen Rufnummer anrufen, mit `9` eine Aktivierung beginnen und den Zeitraum am Ende mit `1` bestätigen. DL1250PB darf erst nach Eingang der Bestätigung per E-Mail genutzt werden. Für Freigaben, Änderungen und Stornierungen an [qso@dl1250pb.de](mailto:qso@dl1250pb.de) schreiben. [Öffentlicher Kalender](https://dl1250pb.de/#kalender)
 
 **Für die Einrichtung:** [Installation per PuTTY](#installation-per-putty) · [Einstellungen im Web](#einstellungen-im-web) · [sipgate und Testanruf](#sip-und-testanruf) · [Software aktualisieren](#aktualisieren)
 
@@ -13,7 +13,7 @@ Einen dedizierten **unprivilegierten LXC mit Debian 13 (Trixie) oder Ubuntu 26.0
 ### Installation per PuTTY
 
 1. In PuTTY den **Container** öffnen und als root anmelden.
-2. Die bereitgestellte Datei `dl1250pb-putty-install.sh` als Text öffnen, den gesamten Inhalt kopieren und in PuTTY einfügen. Das Skript enthält einen festen Projektstand aus `main` einschließlich Git-Historie. Internetzugang braucht es für Debian-Pakete, Python-Abhängigkeiten und den Asterisk-Build.
+2. Die bereitgestellte Datei `dl1250pb-putty-install.sh` als Text öffnen, den gesamten Inhalt kopieren und in PuTTY einfügen. Das Skript enthält einen festen Projektstand aus `main` einschließlich Git-Historie. Internetzugang braucht es für Systempakete, Python-Abhängigkeiten, den Asterisk-Build und das Piper-Stimmarchiv.
 3. Wenn die Webverwaltung auf Port 80 ihren installierten Commit meldet, bei der Passwortabfrage ein neues Betreiberpasswort mit mindestens 12 Zeichen setzen und wiederholen. Ein bereits eingerichtetes Passwort wird beibehalten.
 4. Auf `http://CONTAINER-IP/` anmelden und unter **Einstellungen** [SIP](#sip-und-testanruf), [Nextcloud und SMTP](#nextcloud-und-smtp) einrichten. Anschließend die erste Rufnummer freigeben und den [Testanruf](#erster-testanruf) durchführen.
 
@@ -93,7 +93,7 @@ Zum Eingeben von Zugangsdaten den SSH-Tunnel oder internes HTTPS verwenden. Das 
 
 Nach der Anmeldung **Status** öffnen. Die Übersicht zeigt Webzugang, Datenbank, Asterisk und SIP-Registrierung, Update-Dienst, Mail-Zeitgeber sowie die Anzahl fälliger, geplanter, versandter und verworfener Mails. Der SIP-Status wird ungefähr alle 30 Sekunden aktualisiert.
 
-**Verbindungen prüfen** fragt den CalDAV-Kalender nach Erreichbarkeit und gemeldeten Rechten ab und baut eine SMTP-Verbindung mit TLS und gegebenenfalls Anmeldung auf. Der Test legt keinen Termin an und sendet keine Mail. Ob der Anbieter einen echten Anruf zustellt und ob eine Nachricht am Postfach ankommt, zeigt der [erste Testanruf](#erster-testanruf).
+**Verbindungen prüfen** fragt den CalDAV-Kalender nach gemeldeten Rechten ab und führt eine lesende Kalenderabfrage wie bei einer Buchung aus. Außerdem baut der Test eine SMTP-Verbindung mit TLS und gegebenenfalls Anmeldung auf. Der Test legt keinen Termin an und sendet keine Mail. Nach einer fehlgeschlagenen Telefonbuchung zeigt die Seite den letzten technischen Buchungsfehler mit Schritt und Uhrzeit. Ob der Anbieter einen echten Anruf zustellt und ob eine Nachricht am Postfach ankommt, zeigt der [erste Testanruf](#erster-testanruf).
 
 ## Nextcloud und SMTP
 
@@ -101,7 +101,7 @@ Die Angaben unter **Einstellungen** in den Abschnitten **Nextcloud**, **SMTP** u
 
 | Einstellungen | Einzutragen |
 | --- | --- |
-| `calendar` | Exakte HTTPS-CalDAV-Adresse des schreibbaren Kalenders. Der private CalDAV-Link findet sich im Menü zum betreffenden Nextcloud-Kalender. Typischer Pfad: /remote.php/dav/calendars/BENUTZER/KALENDERKENNUNG/. |
+| `calendar` | Endgültige HTTPS-CalDAV-Adresse des schreibbaren Kalenders. Der private CalDAV-Link findet sich im Menü zum betreffenden Nextcloud-Kalender. Typischer Pfad ist `/remote.php/dav/calendars/BENUTZER/KALENDERKENNUNG/`. |
 | `username` und `password` | Nextcloud-Automationsbenutzer und separat widerrufbares App-Passwort. Den Kalender an dieses Konto mit Schreibrecht freigeben. Der Rechteumfang des App-Passworts folgt dem Benutzerkonto. |
 | `zone`, `special`, `country` | Europe/Berlin, DL1250PB und +49 sind vorbelegt. „Küchenzeit“ entspricht der konfigurierten Ortszeit. |
 | `calendar_web` und `contact` | https://dl1250pb.de/#kalender und qso@dl1250pb.de. Die Website gleicht bereits alle 15 Minuten ab. Der Buchungsdienst prüft Nextcloud direkt. |
@@ -169,7 +169,7 @@ Die Kollisionsprüfung und das Schreiben erfolgen unter einer prozesssicheren Sp
 
 ### Ansagen
 
-eSpeak NG erzeugt Ansagen lokal. SoX konvertiert sie in Mono-WAV mit 8000 Hz und 16 Bit. Eine eigene Aufnahme eines exakten Ansagetexts kann im geschützten Verzeichnis /var/lib/sondercall-audio/recorded/ abgelegt werden. Dateiname ist SHA-256 des exakten UTF-8-Texts ohne abschließenden Zeilenumbruch:
+Piper erzeugt die deutschen Ansagen mit dem Thorsten-Medium-Modell lokal auf dem Server. Der Installer lädt und prüft das Modell. Für eine bestehende Installation den [Installer per PuTTY](#installation-per-putty) erneut ausführen, um das Modell einzurichten. Fehlt das Modell oder schlägt Piper fehl, übernimmt eSpeak NG. SoX konvertiert die Ansagen in Mono-WAV mit 8000 Hz und 16 Bit. Eigene Aufnahmen haben Vorrang. Sie liegen im geschützten Verzeichnis /var/lib/sondercall-audio/recorded/. Dateiname ist SHA-256 des exakten UTF-8-Texts ohne abschließenden Zeilenumbruch. [Piper](https://github.com/OHF-Voice/piper1-gpl) · [Thorsten-Voice](https://github.com/thorstenMueller/Thorsten-Voice) · [Modellarchiv](https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models)
 
 ~~~sh
 phrase='Die Reservierung ist gerade wegen Wartungsarbeiten nicht verfügbar. Bitte rufe später erneut an.'
@@ -272,7 +272,7 @@ python3 -m venv .venv
 .venv/bin/pip install --only-binary=:all: -r requirements.txt
 .venv/bin/python -m unittest discover -s tests -v
 .venv/bin/python -m sondercall.manage verify
-bash -n deploy/install.sh && bash -n deploy/install-asterisk.sh && bash -n tools/build-putty-installer.sh
+bash -n deploy/install.sh && bash -n deploy/install-asterisk.sh && bash -n deploy/install-voice.sh && bash -n tools/build-putty-installer.sh
 ~~~
 
 Tests verwenden synthetische Rufnummern, lokale Git-Repositories sowie Kalender- und SMTP-Dienste auf Loopback mit Testzertifikat. Der Update-Test schaltet echte Release-Verzeichnisse um. Der Dienstadapter ersetzt systemd. Für die Inbetriebnahme sind Anruf, echte Nextcloud-Testbuchung, SMTP-Zustellung und das erste echte Remote-Update wie oben beschrieben zu prüfen.

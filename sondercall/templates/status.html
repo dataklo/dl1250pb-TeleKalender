@@ -10,6 +10,7 @@
     {% endfor %}
       <div><dt>SQLite-Datenbank</dt><dd>Lesbar</dd></div>
       <div><dt>SIP-Registrierung</dt><dd>{{ sip[0] }}<small>{{ sip[1] }}</small></dd></div>
+      <div><dt>Telefonstimme</dt><dd>{{ 'Piper-Modell Thorsten installiert' if piper_model else 'eSpeak · Piper-Modell fehlt' }}</dd></div>
     </dl>
     <p><small>Installiert: {{ version }} · <code>{{ commit }}</code></small></p>
   </section>
@@ -30,6 +31,12 @@
       {% endfor %}
       </dl>
       {% if checked %}<p><small>Zuletzt in dieser Sitzung geprüft: {{ checked.at }}</small></p>{% endif %}
+      {% if calendar_failure %}
+      <p><strong>Letzter technischer Buchungsfehler</strong><br>
+        {{ calendar_failure.headline }}
+        <small>{{ calendar_failure.at }} · {{ calendar_failure.stage }}. {{ calendar_failure.detail }}</small>
+      </p>
+      {% endif %}
       <form method="post" action="{{ url_for('check_status') }}">
         <input type="hidden" name="csrf" value="{{ csrf() }}">
         <button type="submit">Verbindungen prüfen</button>

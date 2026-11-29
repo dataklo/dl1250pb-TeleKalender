@@ -1,8 +1,10 @@
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 
-from .booking import CalendarError, CalDAVStore
+from .booking import UTC, CalendarError, CalDAVStore, calendar_http_reason, calendar_reason
+from .calendar_diagnostics import REASONS
 from .notifications import smtp_session
 from .storage import db
 
@@ -65,12 +67,12 @@ def configured(settings):
 
 def check_calendar(settings):
     if not configured(settings)["calendar"]:
-        return "Nicht eingerichtet", "CalDAV-Adresse und Zugangsdaten lokal eintragen."
+        return REASONS["config"]
     try:
         store = CalDAVStore(settings, timeout=4)
         response = store.client.request(store.url, "PROPFIND", CALENDAR_PROPERTIES, {"Depth": "0"})
         if response.status != 207 or response.tree is None or response.tree.tag != DAV + "multistatus":
-            raise CalendarError
+            raise CalendarError(calendar_http_reason(response.status))
         entries = response.tree.findall(DAV + "response")
         if len(entries) != 1:
             raise CalendarError
@@ -87,13 +89,16 @@ def check_calendar(settings):
             for item in prop.findall(f"{DAV}current-user-privilege-set/{DAV}privilege")
             for privilege in item
         }
-        if DAV + "write" in privileges or {DAV + "bind", DAV + "write-content"} <= privileges:
-            return "Erreichbar", "Der Server meldet Schreibrechte für den Kalender."
+        now = datetime.now(UTC)
+        store.query(now, now + timedelta(hours=1))
+        if (privileges.intersection((DAV + "write", DAV + "all"))
+                or {DAV + "bind", DAV + "write-content"} <= privileges):
+            return "Erreichbar", "Kalenderabfrage erfolgreich. Der Server meldet Schreibrechte."
         if privileges:
             return "Schreibrecht fehlt", "Die Kalenderfreigabe für das Dienstkonto prüfen."
-        return "Erreichbar", "Der Server meldet keine auswertbaren Schreibrechte."
-    except Exception:
-        return "Prüfung fehlgeschlagen", "Adresse, Zugangsdaten, TLS und Kalenderfreigabe prüfen."
+        return "Erreichbar", "Kalenderabfrage erfolgreich. Der Server meldet keine auswertbaren Schreibrechte."
+    except Exception as error:
+        return REASONS[calendar_reason(error)]
 
 
 def check_smtp(settings):

@@ -260,25 +260,27 @@ class UpdateTests(unittest.TestCase):
     def test_waits_for_live_call_and_drains_before_switch(self):
         target = self.release()
         self.enqueue()
-        with admission(self.s, "calls"):
-            thread = threading.Thread(target=self.worker.process)
-            thread.start()
-            for _ in range(100):
-                if self.phase() == "Warten auf laufende Anrufe":
-                    break
-                time.sleep(0.01)
-            self.assertEqual(self.phase(), "Warten auf laufende Anrufe")
-            for _ in range(100):
-                try:
-                    with admission(self.s, "calls"):
+        self.s.drain_seconds = 5
+        draining = threading.Event()
+        drain = self.worker.drain
+
+        def signal_drain(stack):
+            draining.set()
+            drain(stack)
+
+        thread = threading.Thread(target=self.worker.process)
+        with patch.object(self.worker, "drain", side_effect=signal_drain):
+            try:
+                with admission(self.s, "calls"):
+                    thread.start()
+                    self.assertTrue(draining.wait(15), "Update hat laufende Anrufe nicht abgewartet.")
+                    self.assertEqual(self.phase(), "Warten auf laufende Anrufe")
+                    self.assertEqual(self.worker.current().name, self.previous)
+                    with self.assertRaises(Maintenance), admission(self.s, "calls"):
                         pass
-                except Maintenance:
-                    break
-                time.sleep(0.01)
-            else:
-                self.fail("Neue Anrufe wurden nicht angehalten.")
-            self.assertEqual(self.worker.current().name, self.previous)
-        thread.join(10)
+            finally:
+                if thread.ident is not None:
+                    thread.join(15)
         self.assertFalse(thread.is_alive())
         self.assertEqual(self.worker.current().name, target)
         with admission(self.s, "calls"):

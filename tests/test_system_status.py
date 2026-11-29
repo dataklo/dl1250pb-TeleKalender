@@ -9,6 +9,8 @@ from unittest.mock import MagicMock, patch
 from lxml import etree
 from werkzeug.security import generate_password_hash
 
+from sondercall.booking import CalendarError
+from sondercall.calendar_diagnostics import remember_failure
 from sondercall.settings import Settings
 from sondercall.storage import db, migrate
 from sondercall.system_status import check_calendar, check_smtp, services
@@ -82,10 +84,27 @@ class StatusTests(unittest.TestCase):
                 )
                 client.request.return_value = response
                 self.assertEqual(check_calendar(self.settings)[0], label)
+            self.assertEqual(constructor.return_value.query.call_count, 2)
             self.assertEqual(client.request.call_args.args[1], "PROPFIND")
             self.assertEqual(client.request.call_args.args[-1], {"Depth": "0"})
+            constructor.return_value.query.side_effect = CalendarError("permissions")
+            self.assertEqual(check_calendar(self.settings)[0], "Zugriff abgelehnt")
+            client.request.return_value = SimpleNamespace(status=401, tree=None)
+            self.assertEqual(check_calendar(self.settings)[0], "Anmeldung abgelehnt")
             client.request.side_effect = OSError("calendar-secret")
             self.assertNotIn("calendar-secret", " ".join(check_calendar(self.settings)))
+
+    def test_status_shows_booking_stage_without_contact_information_or_credentials(self):
+        remember_failure(self.settings.state, "write", "verify")
+        self.assertEqual(self.client.get("/status").status_code, 302)
+        csrf = self.csrf(self.client.get("/login"))
+        self.client.post("/login", data={"csrf": csrf, "password": "status-test-password"})
+        content = self.client.get("/status").get_data(as_text=True)
+        self.assertIn("Letzter technischer Buchungsfehler", content)
+        self.assertIn("Buchung bestätigen", content)
+        self.assertIn("Speichern fehlgeschlagen", content)
+        remember_failure(self.settings.state, "smtp-secret-fixture", "unknown-stage")
+        self.assertNotIn("smtp-secret-fixture", self.client.get("/status").get_data(as_text=True))
 
     def test_smtp_check_opens_session_without_sending_mail_or_leaking_errors(self):
         self.settings.smtp_host = "mail.example.test"

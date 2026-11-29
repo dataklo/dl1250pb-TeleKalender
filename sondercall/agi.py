@@ -1,7 +1,6 @@
 import hashlib
 import re
 import signal
-import subprocess
 import sys
 import tempfile
 from datetime import datetime
@@ -10,8 +9,11 @@ from pathlib import Path
 from .booking import UTC, book, parse_date, parse_time
 from .settings import Settings
 from .storage import Maintenance, active, admission, normalize
+from .voice import PromptVoice
 
-DENIED = "Diese Rufnummer ist für die Reservierung nicht freigegeben."
+SPOKEN_QSO = "Q S O ät D L eins zwei fünf null P B Punkt D E"
+DENIED = ("Diese Rufnummer ist für die Reservierung nicht freigegeben. "
+          f"Bitte wende dich per E-Mail an {SPOKEN_QSO}.")
 MAINTENANCE = "Die Reservierung ist gerade wegen Wartungsarbeiten nicht verfügbar. Bitte rufe später erneut an."
 MONTHS = "Januar Februar März April Mai Juni Juli August September Oktober November Dezember".split()
 ALPHABET = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ", (
@@ -60,6 +62,7 @@ class AGI:
         self.source = source
         self.sink = sink
         self.hung_up = False
+        self.voice = PromptVoice()
         self.env = {}
         while line := source.readline().strip():
             key, sep, value = line.partition(": ")
@@ -82,20 +85,14 @@ class AGI:
         return match[1] or "#"
 
     def audio(self, message, command):
+        if self.hung_up:
+            raise Hangup
         recording = self.settings.sounds / "recorded" / hashlib.sha256(message.encode()).hexdigest()
         if recording.with_suffix(".wav").is_file():
             return self.command(command.format(path=recording))
         with tempfile.TemporaryDirectory(dir=self.settings.sounds) as folder:
             path = Path(folder) / "prompt"
-            wav = subprocess.run(
-                ["espeak-ng", "-v", "de", "-s", "145", "--stdin", "--stdout"],
-                input=message.encode(), capture_output=True, timeout=10, check=True,
-            )
-            subprocess.run(
-                ["sox", "-t", "wav", "-", "-r", "8000", "-c", "1", "-b", "16", "-e", "signed-integer",
-                 "-t", "wav", str(path) + ".wav"],
-                input=wav.stdout, capture_output=True, timeout=10, check=True,
-            )
+            self.voice.render(message, path.with_suffix(".wav"))
             return self.command(command.format(path=path))
 
     def say(self, message):
@@ -120,7 +117,7 @@ def spoken_time(value, zone):
 
 def spoken_email(value):
     if value == "qso@dl1250pb.de":
-        return "Q S O ät D L eins zwei fünf null P B Punkt D E"
+        return SPOKEN_QSO
     return value.replace("@", " ät ").replace(".", " Punkt ")
 
 
@@ -260,6 +257,8 @@ def main():
                 phone.say("Die Reservierung konnte nicht bestätigt werden." + contact_help(settings))
             except Exception:
                 pass
+    finally:
+        phone.voice.close()
 
 
 if __name__ == "__main__":
