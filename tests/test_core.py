@@ -397,6 +397,8 @@ class CoreTests(unittest.TestCase):
             self.assertIn("10m SSB\n10m FT8\n", mail.get_content())
             self.assertIn(self.settings.calendar_web, mail.get_content())
             self.assertIn(self.settings.calendar_public, mail.get_content())
+            self.assertIn("alle 15 Minuten aktualisiert.\n" + self.settings.calendar_web, mail.get_content())
+            self.assertIn("nahezu in Echtzeit.\n" + self.settings.calendar_public, mail.get_content())
 
     def test_reminders_require_more_than_their_lead_time(self):
         now = int(NOW.timestamp())

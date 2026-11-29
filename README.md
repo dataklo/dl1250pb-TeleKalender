@@ -115,7 +115,7 @@ Die Angaben unter **Einstellungen** in den Abschnitten **Nextcloud**, **SMTP** u
 | `username` und `password` | Nextcloud-Automationsbenutzer und separat widerrufbares App-Passwort. Den Kalender an dieses Konto mit Schreibrecht freigeben. Der Rechteumfang des App-Passworts folgt dem Benutzerkonto. |
 | `zone`, `special`, `country` | Europe/Berlin, DL1250PB und +49 sind vorbelegt. „Küchenzeit“ entspricht der konfigurierten Ortszeit. |
 | `calendar_web` und `contact` | https://dl1250pb.de/#kalender und qso@dl1250pb.de. Die Website gleicht bereits alle 15 Minuten ab. Der Buchungsdienst prüft Nextcloud direkt. |
-| `calendar_public` | Öffentlichen HTTPS-Freigabelink aus Nextcloud unter **Nextcloud-Freigabelink für E-Mails** eintragen. Bestätigungen und Erinnerungen enthalten ihn zusätzlich zur Kalenderadresse der Projektwebsite. |
+| `calendar_public` | Öffentlichen HTTPS-Freigabelink aus Nextcloud unter **Nextcloud-Freigabelink für E-Mails** eintragen. Bestätigungen und Erinnerungen weisen bei den jeweiligen Links auf die nahezu sofortige Anzeige in Nextcloud und die Aktualisierung der Projektwebsite alle 15 Minuten hin. |
 | `smtp_host`, `smtp_port`, `smtp_from` | Vorhandenen SMTP-Server und zugelassenen Absender setzen. Solange Server oder Absender fehlt, pausiert der Versand. Port 465 nutzt direkt TLS. Port 587 und andere Ports verlangen STARTTLS. |
 | `smtp_user` und `smtp_password` | Lokale SMTP-Zugangsdaten. Für ein vorhandenes berechtigtes Relay ohne Anmeldung leer lassen. |
 | `calendar_mail` | Zusätzlicher Bestätigungsempfänger, vorbelegt mit kalender-eintrag@dl1250pb.de. |
