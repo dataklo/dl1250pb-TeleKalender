@@ -95,6 +95,8 @@ Nach der Anmeldung **Status** öffnen. Die Übersicht zeigt Webzugang, Datenbank
 
 **Verbindungen prüfen** fragt den CalDAV-Kalender nach gemeldeten Rechten ab und führt eine lesende Kalenderabfrage wie bei einer Buchung aus. Außerdem baut der Test eine SMTP-Verbindung mit TLS und gegebenenfalls Anmeldung auf. Der Test legt keinen Termin an und sendet keine Mail. Nach einer fehlgeschlagenen Telefonbuchung zeigt die Seite den letzten technischen Buchungsfehler mit Schritt und Uhrzeit. Ob der Anbieter einen echten Anruf zustellt und ob eine Nachricht am Postfach ankommt, zeigt der [erste Testanruf](#erster-testanruf).
 
+Bei SMTP-Fehlern unterscheidet die Verbindungsprüfung unter anderem DNS, Verbindungsaufbau, TLS-Zertifikat und Anmeldung. Nach einer Korrektur verarbeitet der Mail-Zeitgeber ausstehende Nachrichten zum nächsten geplanten Versuch.
+
 ## Nextcloud und SMTP
 
 Die Angaben unter **Einstellungen** in den Abschnitten **Nextcloud**, **SMTP** und **Betrieb** ergänzen. Vorhandene Werte aus `/etc/sondercall/config.toml` dienen als Ausgangspunkt. Im Web gespeicherte Werte haben Vorrang.

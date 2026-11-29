@@ -1,3 +1,6 @@
+import smtplib
+import socket
+import ssl
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -5,7 +8,7 @@ from datetime import datetime, timedelta
 
 from .booking import UTC, CalendarError, CalDAVStore, calendar_http_reason, calendar_reason
 from .calendar_diagnostics import REASONS
-from .notifications import smtp_session
+from .notifications import SMTPStartTLSError, smtp_session
 from .storage import db
 
 UNIT_LABELS = {
@@ -107,7 +110,23 @@ def check_smtp(settings):
     try:
         with smtp_session(settings, timeout=4) as client:
             if client.noop()[0] != 250:
-                raise OSError
+                return "SMTP-Test abgelehnt", "Der Server hat den SMTP-Befehl NOOP abgelehnt."
+    except socket.gaierror:
+        return "SMTP-Servername nicht auflösbar", "Den SMTP-Hostnamen und DNS im Container prüfen."
+    except ConnectionRefusedError:
+        return "SMTP-Verbindung abgelehnt", "Den SMTP-Port und die Erreichbarkeit vom Container prüfen."
+    except TimeoutError:
+        return "SMTP-Zeitüberschreitung", "SMTP-Host, Port und Firewall im Container prüfen."
+    except ssl.SSLCertVerificationError:
+        return "SMTP-Zertifikatsprüfung fehlgeschlagen", "Hostnamen und Zertifikatskette des Mailservers prüfen."
+    except (SMTPStartTLSError, ssl.SSLError):
+        return "SMTP-TLS fehlgeschlagen", "Den Port laut Anbieter prüfen. Port 465 nutzt direkt TLS. Port 587 nutzt STARTTLS."
+    except smtplib.SMTPAuthenticationError:
+        return "SMTP-Anmeldung abgelehnt", "SMTP-Benutzername und Passwort bzw. App-Passwort prüfen."
+    except smtplib.SMTPNotSupportedError:
+        return "SMTP-Anmeldung nicht verfügbar", "Den SMTP-Port und die Vorgaben des Anbieters zur Anmeldung prüfen."
+    except (smtplib.SMTPServerDisconnected, smtplib.SMTPConnectError):
+        return "SMTP-Verbindung fehlgeschlagen", "SMTP-Host und Port laut Anbieter prüfen."
     except Exception:
         return "Prüfung fehlgeschlagen", "Server, Port, TLS und Anmeldung prüfen."
     detail = "TLS-Verbindung und Anmeldung geprüft." if settings.smtp_user else "TLS-Verbindung geprüft."

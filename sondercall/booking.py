@@ -19,6 +19,7 @@ UTC = timezone.utc
 log = logging.getLogger(__name__)
 logging.getLogger("caldav").setLevel(logging.CRITICAL)
 BOOKING_PROPERTY = "X-DL1250PB-BOOKING"
+LEGACY_BOOKING_MARKER = "Telefonische Reservierung"
 
 
 class CalendarError(Exception):
@@ -289,7 +290,7 @@ def book(settings, number, call, start, end, store_factory=CalDAVStore, now=None
             raise CalendarError("readback")
         event = components[0]
         owned = (event.get(BOOKING_PROPERTY) == "1" or
-                 str(event.get("DESCRIPTION", "")).splitlines()[-1:] == ["Telefonische Reservierung"])
+                 str(event.get("DESCRIPTION", "")).splitlines()[-1:] == [LEGACY_BOOKING_MARKER])
         if (str(event["UID"]) == uid and str(event.get("SUMMARY")) == title
                 and owned
                 and event.get("STATUS") == "CONFIRMED"

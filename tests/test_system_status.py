@@ -1,4 +1,7 @@
 import re
+import smtplib
+import socket
+import ssl
 import subprocess
 import tempfile
 import unittest
@@ -120,6 +123,28 @@ class StatusTests(unittest.TestCase):
             client.send_message.assert_not_called()
             client.noop.side_effect = OSError("smtp-secret")
             self.assertNotIn("smtp-secret", " ".join(check_smtp(self.settings)))
+
+    def test_smtp_check_reports_specific_failures_without_provider_text(self):
+        self.settings.smtp_host = "mail.example.test"
+        self.settings.smtp_from = "operator@example.test"
+        self.settings.smtp_user = "fixture"
+        self.settings.smtp_password = "fixture-password"
+        for method, failure, expected in (
+            (None, socket.gaierror("fixture-secret"), "SMTP-Servername nicht auflösbar"),
+            (None, ConnectionRefusedError("fixture-secret"), "SMTP-Verbindung abgelehnt"),
+            (None, TimeoutError("fixture-secret"), "SMTP-Zeitüberschreitung"),
+            ("starttls", ssl.SSLCertVerificationError("fixture-secret"), "SMTP-Zertifikatsprüfung fehlgeschlagen"),
+            ("starttls", smtplib.SMTPNotSupportedError("fixture-secret"), "SMTP-TLS fehlgeschlagen"),
+            ("login", smtplib.SMTPAuthenticationError(535, b"fixture-secret"), "SMTP-Anmeldung abgelehnt"),
+        ):
+            with self.subTest(expected=expected), patch("sondercall.notifications.smtplib.SMTP") as smtp:
+                if method:
+                    getattr(smtp.return_value, method).side_effect = failure
+                else:
+                    smtp.side_effect = failure
+                result = check_smtp(self.settings)
+                self.assertEqual(result[0], expected)
+                self.assertNotIn("fixture-secret", " ".join(result))
 
     def test_services_use_fixed_units_and_report_missing_units(self):
         output = ("Id=nginx.service\nLoadState=loaded\nActiveState=active\n\n"

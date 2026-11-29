@@ -334,14 +334,23 @@ class CoreTests(unittest.TestCase):
         sender.assert_not_called()
         self.store.fail = "write-timeout"
         self.assertEqual(self.reserve(details=("QO100, SAT",)), "success")
+        uid, serialized = next(iter(self.store.entries.items()))
+        legacy = Calendar.from_ical(serialized)
+        legacy_event = legacy.walk("VEVENT")[0]
+        del legacy_event["X-DL1250PB-BOOKING"]
+        del legacy_event["DESCRIPTION"]
+        legacy_event.add("DESCRIPTION", "QO100, SAT\nTelefonische Reservierung")
+        self.store.entries[uid] = legacy.to_ical()
         run(NOW + timedelta(minutes=5))
         self.assertEqual({item.args[1] for item in sender.call_args_list},
                          {"first@example.test", "kalender-eintrag@dl1250pb.de"})
         self.assertIn("QO100, SAT", sender.call_args.args[2].get_content())
+        self.assertNotIn("Telefonische Reservierung", sender.call_args.args[2].get_content())
         run(START - timedelta(hours=24, seconds=1))
         self.assertEqual(sender.call_count, 2)
         run(START - timedelta(hours=24))
         run(START - timedelta(hours=23))
         self.assertEqual(sender.call_count, 3)
         self.assertIn("Erinnerung", sender.call_args.args[2]["Subject"])
+        self.assertNotIn("Telefonische Reservierung", sender.call_args.args[2].get_content())
         self.assertEqual(sender.call_args.args[1], "first@example.test")

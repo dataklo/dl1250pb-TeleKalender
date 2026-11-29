@@ -8,6 +8,10 @@ from email.message import EmailMessage
 from .storage import Maintenance, admission, db, lock
 
 
+class SMTPStartTLSError(smtplib.SMTPException):
+    pass
+
+
 def email_address(value):
     value = value.strip()
     if value and (len(value) > 254 or not re.fullmatch(
@@ -41,7 +45,10 @@ def smtp_session(settings, *, timeout=15):
         client = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=timeout)
     with client:
         if settings.smtp_port != 465:
-            client.starttls(context=context)
+            try:
+                client.starttls(context=context)
+            except (smtplib.SMTPNotSupportedError, smtplib.SMTPResponseException):
+                raise SMTPStartTLSError from None
         if settings.smtp_user:
             client.login(settings.smtp_user, settings.smtp_password)
         yield client
@@ -54,7 +61,7 @@ def send(settings, recipient, message):
 
 def process(settings, *, store_factory=None, sender=send, timestamp=None):
     from datetime import datetime
-    from .booking import UTC, CalDAVStore, bounds, events
+    from .booking import LEGACY_BOOKING_MARKER, UTC, CalDAVStore, bounds, events
 
     if not settings.smtp_host or not settings.smtp_from:
         return
@@ -100,8 +107,10 @@ def process(settings, *, store_factory=None, sender=send, timestamp=None):
                                 "Beginn: " + datetime.fromtimestamp(row["starts"], UTC).astimezone(settings.tz).strftime("%d.%m.%Y %H:%M %Z"),
                                 "Ende: " + datetime.fromtimestamp(row["ends"], UTC).astimezone(settings.tz).strftime("%d.%m.%Y %H:%M %Z"),
                             ]
-                            if event.get("DESCRIPTION"):
-                                body.append(str(event["DESCRIPTION"]))
+                            description = str(event.get("DESCRIPTION", "")).splitlines()
+                            if description[-1:] == [LEGACY_BOOKING_MARKER]:
+                                description.pop()
+                            body.extend(description)
                             if settings.calendar_web:
                                 body.append(settings.calendar_web)
                             message.set_content("\n".join(body))
