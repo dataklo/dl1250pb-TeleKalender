@@ -9,7 +9,7 @@ from .settings import callsign
 from .storage import db
 
 CONNECTION_FIELDS = (
-    "calendar", "username", "password", "calendar_web",
+    "calendar", "username", "password", "calendar_web", "calendar_public",
     "smtp_host", "smtp_port", "smtp_user", "smtp_password", "smtp_from",
 )
 OPERATION_FIELDS = (
@@ -20,6 +20,7 @@ PASSWORD_FIELDS = {"password": "clear_calendar_password", "smtp_password": "clea
 
 LABELS = {
     "calendar": "CalDAV-Adresse", "calendar_web": "Kalender-Link",
+    "calendar_public": "Nextcloud-Freigabelink",
     "smtp_host": "SMTP-Server", "smtp_port": "SMTP-Port",
     "seconds": "Wartezeit", "attempts": "Versuche", "drain_seconds": "Update-Wartezeit",
 }
@@ -99,6 +100,8 @@ def validate_field(field, value):
         return value
     if field == "calendar_web":
         return _url(value, LABELS[field], {"https", "http"})
+    if field == "calendar_public":
+        return _url(value, LABELS[field], {"https"})
     if field == "smtp_host":
         return _hostname(value)
     if field == "smtp_port":

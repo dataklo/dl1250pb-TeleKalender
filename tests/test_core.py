@@ -368,6 +368,8 @@ class CoreTests(unittest.TestCase):
     def test_week_and_day_reminders_and_cancellation_text(self):
         self.settings.smtp_host = "mail.example.test"
         self.settings.smtp_from = "sender@example.test"
+        self.settings.calendar_web = "https://example.test/#kalender"
+        self.settings.calendar_public = "https://cloud.example.test/apps/calendar/p/test-link/dayGridMonth/now"
         start = NOW + timedelta(days=10)
         self.assertEqual(self.reserve(start, start + timedelta(hours=2), details=("10m, ssb", "10m, ft8")), "success")
         sender = Mock()
@@ -393,6 +395,8 @@ class CoreTests(unittest.TestCase):
             self.assertIn("qso@dl1250pb.de ab", mail.get_content())
             self.assertIn("DL1250PB", mail.get_content())
             self.assertIn("10m SSB\n10m FT8\n", mail.get_content())
+            self.assertIn(self.settings.calendar_web, mail.get_content())
+            self.assertIn(self.settings.calendar_public, mail.get_content())
 
     def test_reminders_require_more_than_their_lead_time(self):
         now = int(NOW.timestamp())

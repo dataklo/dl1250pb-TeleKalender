@@ -4,6 +4,7 @@ import fcntl
 import grp
 import os
 import pwd
+import re
 import select
 import shutil
 import sqlite3
@@ -94,6 +95,17 @@ def replace_release_link(path, target):
         os.replace(stage, path)
 
 
+def record_install(path, commit):
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("Ungültiger Installationsstand.")
+    with closing(sqlite3.connect(path, timeout=10)) as connection, connection:
+        connection.execute(
+            """INSERT INTO jobs(action,phase,target,detail,finished)
+               VALUES('install','Manuell installiert',?,'Der Dienst wurde auf Port 80 geprüft.',CURRENT_TIMESTAMP)""",
+            (commit,),
+        )
+
+
 mode, value, *rest = sys.argv[1:]
 path = Path(value)
 if mode == "locks":
@@ -104,5 +116,7 @@ elif mode in ("backup", "restore"):
     transfer(mode, path)
 elif mode == "link":
     replace_release_link(path, rest[0])
+elif mode == "record-install":
+    record_install(path, rest[0])
 else:
     raise SystemExit("Unbekannte Installer-Aktion.")

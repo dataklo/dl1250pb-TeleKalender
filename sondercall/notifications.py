@@ -123,8 +123,10 @@ def notification_message(settings, row, description, code=None):
     start = datetime.fromtimestamp(row["starts"], settings.tz).strftime(date_format)
     end = datetime.fromtimestamp(row["ends"], settings.tz).strftime(date_format)
     body = [f'Hallo {row["title"]},', "", intro, "", f"Beginn: {start}", f"Ende: {end}", *description]
-    if settings.calendar_web:
-        body.append(settings.calendar_web)
+    if settings.calendar_web and settings.calendar_web != settings.calendar_public:
+        body.extend(("", "Kalender auf der Projektwebsite", settings.calendar_web))
+    if settings.calendar_public:
+        body.extend(("", "Direkter Nextcloud-Kalender", settings.calendar_public))
     if code:
         body.extend(("", "Für eine telefonische Absage rufe von der Buchungsnummer an und drücke 8.",
                      f"Dein Absagecode lautet {code}."))

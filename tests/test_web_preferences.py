@@ -106,6 +106,18 @@ class WebPreferencesTests(unittest.TestCase):
         self.assertNotIn(b"user:private", response.data)
         self.assertEqual(Settings.load(self.path).smtp_port, 587)
 
+    def test_keeps_direct_public_calendar_link_separate_from_caldav(self):
+        self.login()
+        public = "https://cloud.example.test/apps/calendar/p/test-link/dayGridMonth/now"
+        response = self.submit("connections", calendar_public=public)
+        self.assertIn(public.encode(), response.data)
+        loaded = Settings.load(self.path)
+        self.assertEqual(loaded.calendar_public, public)
+        self.assertEqual(loaded.calendar, self.base.calendar)
+        response = self.submit("connections", calendar_public="http://cloud.example.test")
+        self.assertIn("Nextcloud-Freigabelink ist ungültig.", response.get_data(as_text=True))
+        self.assertEqual(Settings.load(self.path).calendar_public, public)
+
     def test_sip_request_uses_posted_values_and_keeps_password(self):
         self.login()
         values = {

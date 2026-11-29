@@ -358,6 +358,7 @@ if [[ -n $previous && ( $previous != "releases/$commit" ||
     check_web "$commit" http://127.0.0.1:8765/health &&
         check_web "$commit" http://127.0.0.1/health ||
         fail 'Die Webverwaltung meldet das neue Release nicht.'
+    "${as_update[@]}" "${state_tool[@]}" record-install "$database" "$commit"
     enabled_units=true
     systemctl enable --now "${units[@]}"
     sync -f "$root" "$bootstrap_root" "$state"

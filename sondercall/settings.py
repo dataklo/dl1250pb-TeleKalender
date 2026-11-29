@@ -26,6 +26,7 @@ class Settings:
     username: str = ""
     password: str = ""
     calendar_web: str = ""
+    calendar_public: str = ""
     contact: str = "qso@dl1250pb.de"
     calendar_mail: str = "kalender-eintrag@dl1250pb.de"
     smtp_host: str = ""

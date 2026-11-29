@@ -153,6 +153,23 @@ class WebTests(unittest.TestCase):
         with admission(self.settings, "calls"):
             pass
 
+    def test_system_update_guidance_and_completed_manual_installation(self):
+        self.login()
+        target = "a" * 40
+        with db(self.settings.db) as connection:
+            connection.execute(
+                "INSERT INTO jobs(action,phase,target,detail,finished) VALUES('install',?,?,?,CURRENT_TIMESTAMP)",
+                ("Update fehlgeschlagen", target, "Systemdateien geändert. Manuelle Installation erforderlich."),
+            )
+        page = self.client.get("/").get_data(as_text=True)
+        self.assertIn("Systemupdate im Container installieren", page)
+        self.assertIn("bash deploy/install.sh", page)
+        subprocess.run([sys.executable, "-I", str(ROOT / "deploy/upgrade-state.py"),
+                        "record-install", str(self.settings.db), target], check=True)
+        page = self.client.get("/").get_data(as_text=True)
+        self.assertIn("Manuell installiert", page)
+        self.assertNotIn("Update fehlgeschlagen", page)
+
 
 class LocalWorker(Worker):
     def install_dependencies(self, release):

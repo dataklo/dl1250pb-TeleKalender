@@ -81,8 +81,11 @@
       {% if saved_secrets.calendar %}
         <label class="settings-checkbox"><input type="checkbox" name="clear_calendar_password" value="1"> Gespeichertes Nextcloud-App-Passwort löschen</label>
       {% endif %}
-      <label for="calendar_web">Öffentliche Kalenderadresse
+      <label for="calendar_web">Kalender auf der Projektwebsite
         <input id="calendar_web" name="calendar_web" type="url" value="{{ settings.calendar_web }}" spellcheck="false">
+      </label>
+      <label for="calendar_public">Nextcloud-Freigabelink für E-Mails
+        <input id="calendar_public" name="calendar_public" type="url" value="{{ settings.calendar_public }}" placeholder="https://cloud.beispiel.de/apps/calendar/p/…" spellcheck="false">
       </label>
     </fieldset>
     <fieldset>
