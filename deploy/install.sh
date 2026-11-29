@@ -81,6 +81,11 @@ if [[ ! -L /opt/sondercall/current ]]; then
     (cd "$release"; runuser -u sondercall-update -- sh -c 'umask 0007; exec .venv/bin/python -m sondercall.manage migrate')
     ln -s "releases/$commit" /opt/sondercall/current
 fi
+# SQLite creates new files without group-write by default. Web, AGI and worker
+# share the database via the dedicated runtime group.
+test -f /var/lib/sondercall/state.sqlite3
+chown sondercall-update:sondercall /var/lib/sondercall/state.sqlite3
+chmod 0660 /var/lib/sondercall/state.sqlite3
 systemctl daemon-reload
 systemctl enable --now sondercall-web.service sondercall-update.service sondercall-mail.timer
 printf 'Installiert: %s\nAsterisk erst nach lokaler SIP-Konfiguration aktivieren. Siehe README.md.\n' "$commit"
