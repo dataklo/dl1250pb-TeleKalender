@@ -14,7 +14,7 @@ from unittest.mock import patch
 from werkzeug.security import generate_password_hash
 
 from sondercall.settings import Settings
-from sondercall.storage import MANUAL_MAINTENANCE, Maintenance, admission, backup, db, lock, migrate
+from sondercall.storage import ERROR_MAINTENANCE, MANUAL_MAINTENANCE, UPDATE_MAINTENANCE, Maintenance, admission, backup, db, lock, migrate
 from sondercall.updater import UpdateError, Worker, atomic_json
 from sondercall.web import create_app
 
@@ -280,6 +280,9 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.phase(), "Erfolgreich")
         self.assertEqual(fresh_worker.current().name, target)
         self.assertEqual(self.restarts, [target])
+        self.assertFalse((self.s.state / UPDATE_MAINTENANCE).exists())
+        self.assertFalse((self.s.state / ERROR_MAINTENANCE).exists())
+        self.assertEqual(len(list(self.s.state.glob("operation-*-update_success-*.mail"))), 2)
         self.unchanged()
 
     def test_waits_for_live_call_and_drains_before_switch(self):
@@ -290,6 +293,7 @@ class UpdateTests(unittest.TestCase):
         drain = self.worker.drain
 
         def signal_drain(stack):
+            self.assertTrue((self.s.state / UPDATE_MAINTENANCE).exists())
             draining.set()
             drain(stack)
 
@@ -311,14 +315,16 @@ class UpdateTests(unittest.TestCase):
         with admission(self.s, "calls"):
             pass
 
-    def test_drain_timeout_resumes_admission(self):
+    def test_drain_timeout_preserves_error_maintenance(self):
         self.release()
         self.enqueue()
         with admission(self.s, "calls"):
             self.worker.process()
         self.assertEqual(self.phase(), "Update fehlgeschlagen")
         self.assertEqual(self.worker.current().name, self.previous)
-        with admission(self.s, "calls"):
+        self.assertTrue((self.s.state / ERROR_MAINTENANCE).exists())
+        self.assertFalse((self.s.state / UPDATE_MAINTENANCE).exists())
+        with self.assertRaises(Maintenance), admission(self.s, "calls"):
             pass
 
     def test_manual_maintenance_pauses_queued_updates(self):
@@ -337,12 +343,14 @@ class UpdateTests(unittest.TestCase):
         self.enqueue()
         self.worker.process()
         self.assertEqual(self.phase(), "Update fehlgeschlagen")
+        (self.s.state / ERROR_MAINTENANCE).unlink()
         self.s.repository = original
         (self.repo / "fail-dependencies").touch()
         self.commit()
         self.enqueue()
         self.worker.process()
         self.assertEqual(self.phase(), "Update fehlgeschlagen")
+        (self.s.state / ERROR_MAINTENANCE).unlink()
         (self.repo / "fail-dependencies").unlink()
         (self.repo / "tests/test_release.py").write_text("raise RuntimeError('broken release')\n")
         self.commit()
@@ -362,12 +370,14 @@ class UpdateTests(unittest.TestCase):
         self.enqueue()
         self.worker.process()
         self.assertEqual(self.phase(), "Vorherige Version wiederhergestellt")
+        (self.s.state / ERROR_MAINTENANCE).unlink()
         migration.write_text("UPDATE numbers SET note='migrated';\n")
         target = self.commit()
         self.false_health = True
         self.enqueue()
         self.worker.process()
         self.assertEqual(self.phase(), "Vorherige Version wiederhergestellt")
+        (self.s.state / ERROR_MAINTENANCE).unlink()
         self.assertEqual(self.restarts[-2:], [target, self.previous])
         self.false_health = False
         self.no_restart = True

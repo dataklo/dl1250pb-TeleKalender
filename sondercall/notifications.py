@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from email.message import EmailMessage
 
+from .operations import MESSAGES, report
 from .storage import Maintenance, admission, db, lock
 
 DAY = 24 * 60 * 60
@@ -71,6 +72,30 @@ def send(settings, recipient, message):
         client.send_message(message, from_addr=settings.smtp_from, to_addrs=[recipient])
 
 
+def send_operations(settings, sender):
+    if not settings.calendar_mail:
+        return
+    try:
+        with lock(settings.state, "operation-mail", blocking=False):
+            for pending in sorted(settings.state.glob("operation-*.mail"))[:20]:
+                fields = pending.stem.split("-")
+                if len(fields) != 4 or fields[2] not in MESSAGES:
+                    continue
+                subject, body = MESSAGES[fields[2]]
+                message = EmailMessage()
+                message["Subject"] = f"{settings.special} Telefonkalender · {subject}"
+                message["From"] = settings.smtp_from
+                message["To"] = settings.calendar_mail
+                message.set_content(body)
+                try:
+                    sender(settings, settings.calendar_mail, message)
+                except Exception:
+                    return  # Keep the message for the next timer run.
+                pending.unlink(missing_ok=True)
+    except BlockingIOError:
+        pass
+
+
 def notification_message(settings, row, description):
     subject = SUBJECTS[row["kind"]]
     message = EmailMessage()
@@ -100,6 +125,7 @@ def process(settings, *, store_factory=None, sender=send, timestamp=None):
 
     if not settings.smtp_host or not settings.smtp_from:
         return
+    send_operations(settings, sender)
     now = int(time.time()) if timestamp is None else timestamp
     try:
         with admission(settings, "admin"), lock(settings.state, "mail", blocking=False):
@@ -109,6 +135,7 @@ def process(settings, *, store_factory=None, sender=send, timestamp=None):
                     "SELECT * FROM notifications WHERE state='pending' AND due<=? ORDER BY due LIMIT 20", (now,)
                 ).fetchall()
             for row in rows:
+                failure = "calendar_error"
                 try:
                     expires = {"confirmation": row["ends"], "reminder_week": row["starts"] - DAY,
                                "reminder": row["starts"]}[row["kind"]]
@@ -137,11 +164,16 @@ def process(settings, *, store_factory=None, sender=send, timestamp=None):
                             description = str(event.get("DESCRIPTION", "")).splitlines()
                             if description[-1:] == [LEGACY_BOOKING_MARKER]:
                                 description.pop()
+                            failure = "smtp_error"
                             sender(settings, row["recipient"], notification_message(settings, row, description))
                             outcome = "sent"
-                except Exception:
+                except smtplib.SMTPRecipientsRefused:
                     postpone(settings, row, now)
                     continue
+                except Exception:
+                    postpone(settings, row, now)
+                    report(settings.state, failure)
+                    return
                 with db(settings.db) as connection:
                     connection.execute(
                         "UPDATE notifications SET state=? WHERE uid=? AND kind=? AND recipient=?",

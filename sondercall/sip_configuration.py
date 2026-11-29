@@ -453,7 +453,9 @@ def apply_pending(state=STATE_DIR, result_dir=RESULT_DIR, config_dir=CONFIG_DIR,
         return
     try:
         with _lock(state, "gate"), _lock(state, "calls"):
-            if not any((state / name).exists() for name in ("maintenance", "recovery.json", "maintenance-manual")):
+            if not any((state / name).exists() for name in (
+                "maintenance", "recovery.json", "maintenance-manual", "maintenance-update", "maintenance-error",
+            )):
                 _process(state, result_dir, config_dir, service or _Service())
     except BlockingIOError:
         return

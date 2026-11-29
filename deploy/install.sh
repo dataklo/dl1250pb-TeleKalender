@@ -24,9 +24,14 @@ fail() {
 exec {installer_lock}>>/run/sondercall-installer.lock
 flock -n "$installer_lock" || fail 'Es läuft bereits eine Installation.'
 
-apt-get update
-apt-get install -y git python3 python3-venv sudo ca-certificates curl openssl espeak-ng sox openssh-client nginx bzip2 libgomp1
-"$src/deploy/install-asterisk.sh"
+install_system_packages() {
+    apt-get update
+    apt-get install -y git python3 python3-venv sudo ca-certificates curl openssl espeak-ng sox openssh-client nginx bzip2 libgomp1
+    "$src/deploy/install-asterisk.sh"
+}
+if [[ ! -L /opt/sondercall/current ]]; then
+    install_system_packages
+fi
 getent group sondercall >/dev/null || groupadd --system sondercall
 getent group asterisk >/dev/null || groupadd --system asterisk
 id asterisk >/dev/null 2>&1 || useradd --system --gid asterisk --home-dir /var/lib/asterisk --shell /usr/sbin/nologin asterisk
@@ -105,6 +110,26 @@ fi
 if [[ -e $state/recovery.json || -L $state/recovery.json ||
       -e $maintenance || -L $maintenance ]]; then
     fail 'Es ist bereits eine Wartung oder Wiederherstellung aktiv. Zuerst deren Status prüfen.'
+fi
+
+operation() {
+    (umask 0007; cd "$src"; /usr/bin/python3 -m sondercall.operations "$state" "$1")
+}
+
+automatic_maintenance=false
+finish_operation() {
+    if [[ $automatic_maintenance == true ]]; then
+        operation "$1" || printf '%s\n' 'Betriebsmeldung konnte nicht gespeichert werden.' >&2
+    fi
+}
+
+if [[ -n $previous ]]; then
+    automatic_maintenance=true
+    trap 'result=$?; (( result == 0 )) || finish_operation update_error' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    operation update_start
+    install_system_packages
 fi
 
 [[ ! -L $release ]] || fail 'Das vorgesehene Release-Verzeichnis ist ein Symlink.'
@@ -310,6 +335,7 @@ if [[ -n $previous && ( $previous != "releases/$commit" ||
             else
                 printf 'Rückkehr nicht verifiziert. Wartung bleibt aktiv. Sicherung: %s\n' "$backup" >&2
             fi
+            finish_operation update_error
         fi
         exit "$result"
     }
@@ -336,7 +362,6 @@ if [[ -n $previous && ( $previous != "releases/$commit" ||
     systemctl enable --now "${units[@]}"
     sync -f "$root" "$bootstrap_root" "$state"
     rm -f -- "$maintenance"
-    trap - EXIT INT TERM
     printf 'Aktualisiert: %s\nSicherung vor dem Upgrade: %s\n' "$commit" "$backup"
 else
     install_system_files
@@ -350,6 +375,9 @@ else
     "$src/deploy/install-http-proxy.sh"
     printf 'Installiert: %s\nSIP in der Webverwaltung unter Einstellungen einrichten.\n' "$commit"
 fi
+
+finish_operation update_success
+trap - EXIT INT TERM
 
 if ! "$src/deploy/install-voice.sh"; then
     printf '%s\n' 'Der Telefonkalender ist installiert. Die Piper-Stimme konnte nicht eingerichtet werden. Das Telefonmenü verwendet bei Bedarf eSpeak.' >&2

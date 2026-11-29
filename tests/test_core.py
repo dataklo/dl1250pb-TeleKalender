@@ -11,7 +11,7 @@ from unittest.mock import Mock
 from icalendar import Calendar, Event
 from lxml import etree
 
-from sondercall.agi import AGI, DENIED, Hangup, conversation
+from sondercall.agi import AGI, DENIED, MAINTENANCE, Hangup, conversation
 from sondercall.booking import CalDAVStore, CalendarError, book, events, overlaps, parse_date, parse_time
 from sondercall.notifications import enqueue, process
 from sondercall.settings import Settings
@@ -287,6 +287,16 @@ class CoreTests(unittest.TestCase):
         phone = Phone([])
         conversation(phone, self.settings, "anonymous", reserve=received, now=lambda: NOW)
         self.assertEqual(phone.spoken, [DENIED])
+
+    def test_calendar_error_activates_maintenance_for_the_next_caller(self):
+        phone = Phone(["9", "041228", "1400", "051228", "1600", "#", "#", "1"])
+        reserve = Mock(return_value="technical")
+        conversation(phone, self.settings, NUMBERS[0], reserve=reserve, now=lambda: NOW)
+        reserve.assert_called_once()
+        self.assertEqual(len(list(self.settings.state.glob("operation-*-calendar_error-*.mail"))), 1)
+        blocked = Phone([])
+        conversation(blocked, self.settings, NUMBERS[0], now=lambda: NOW)
+        self.assertEqual(blocked.spoken, [MAINTENANCE])
 
     def test_agi_protocol_distinguishes_hash_and_timeout(self):
         source = io.StringIO("agi_callerid: +12025550110\n\n200 result=\n200 result= (timeout)\n"

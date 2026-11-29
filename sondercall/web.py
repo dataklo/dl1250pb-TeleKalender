@@ -15,7 +15,7 @@ from .operator_settings import parse_preferences, store_preferences
 from .settings import Settings, callsign
 from .sip_configuration import read_request as read_sip_request, read_result as read_sip_result, save_request as save_sip_request
 from .sip_status import read_status as sip_status
-from .storage import MANUAL_MAINTENANCE, Maintenance, admission, db, lock, normalize
+from .storage import ERROR_MAINTENANCE, MANUAL_MAINTENANCE, UPDATE_MAINTENANCE, Maintenance, admission, db, lock, normalize
 from .system_status import configured, connections, mail_counts, services
 from .voice import piper_installed
 
@@ -51,7 +51,14 @@ def create_app(settings=None):
 
     app.jinja_env.globals["csrf"] = csrf
     manual_maintenance = settings.state / MANUAL_MAINTENANCE
-    app.jinja_env.globals["maintenance_enabled"] = manual_maintenance.exists
+    error_maintenance = settings.state / ERROR_MAINTENANCE
+
+    def update_maintenance():
+        return any((settings.state / name).exists() for name in (UPDATE_MAINTENANCE, "maintenance", "recovery.json"))
+
+    app.jinja_env.globals["maintenance_enabled"] = lambda: (
+        manual_maintenance.exists() or error_maintenance.exists() or update_maintenance()
+    )
 
     @app.before_request
     def protect():
@@ -145,13 +152,18 @@ def create_app(settings=None):
         return render_template("status.html", services=services(), sip=sip_status(),
                                mail=mail_counts(settings), setup=configured(active), calendar_failure=failure,
                                piper_model=piper_installed(),
+                               update_maintenance=update_maintenance(), error_maintenance=error_maintenance.exists(),
+                               manual_maintenance=manual_maintenance.exists(),
+                               pending_alerts=sum(1 for _ in settings.state.glob("operation-*.mail")),
                                checked=session.get("status_check"), commit=commit, version=version)
 
     @app.post("/status")
     def check_status():
         active = current_settings()
         try:
-            with admission(settings, "admin"), lock(settings.state, "status-probe", blocking=False):
+            with admission(settings, "admin", allow_manual=True), lock(settings.state, "status-probe", blocking=False):
+                if manual_maintenance.exists() or update_maintenance():
+                    raise Maintenance
                 results = connections(active)
                 session["status_check"] = {
                     "at": datetime.now(active.tz).strftime("%d.%m.%Y %H:%M:%S %Z"),
@@ -168,14 +180,16 @@ def create_app(settings=None):
             abort(400)
         try:
             with lock(settings.state, "update", blocking=False), lock(settings.state, "gate", blocking=False):
-                if any((settings.state / name).exists() for name in ("maintenance", "recovery.json")):
+                if update_maintenance():
                     raise Maintenance
                 if action == "enable":
                     with lock(settings.state, "calls", blocking=False), lock(settings.state, "admin", blocking=False):
                         manual_maintenance.touch(exist_ok=True)
                     flash("Wartungsmodus aktiviert.")
                 else:
-                    manual_maintenance.unlink(missing_ok=True)
+                    with lock(settings.state, "operations"):
+                        error_maintenance.unlink(missing_ok=True)
+                        manual_maintenance.unlink(missing_ok=True)
                     flash("Wartungsmodus beendet.")
         except BlockingIOError:
             flash("Es läuft noch ein Anruf oder ein Vorgang. Bitte versuche es danach erneut.")

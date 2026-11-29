@@ -101,6 +101,10 @@ Bei SMTP-Fehlern unterscheidet die Verbindungsprüfung unter anderem DNS, Verbin
 
 Unter **Status → Wartungsmodus aktivieren** pausieren Telefonbuchungen, Mailversand, Änderungen und Webupdates. Anrufende hören eine Wartungsansage. Beim Einschalten müssen laufende Anrufe und Vorgänge beendet sein. Anmeldung und Status bleiben erreichbar. Mit **Wartungsmodus beenden** setzt der Betrieb wieder ein.
 
+Ein Installationslauf schaltet den Wartungsmodus automatisch ein. Die reine Suche nach Updates läuft ohne Wartungsmodus. Nach einem erfolgreichen Update und geprüftem Dienst endet die automatische Update-Wartung. Bei einem fehlgeschlagenen Update oder einem technischen Fehler beim Kalenderzugriff oder SMTP-Versand bleibt die Anlage bis zur Freigabe unter **Status → Wartungsmodus beenden** in Wartung. Die Verbindungsprüfung steht bei einer Fehlerwartung zur Diagnose zur Verfügung. Belegte Zeiten und abgelehnte Rufnummern lösen keine Fehlerwartung aus.
+
+Bei Update-Beginn, Update-Abschluss und technischen Störungen geht eine Betriebsmeldung an die unter **Einstellungen → Nextcloud und SMTP** hinterlegte Kalenderadresse (voreingestellt `kalender-eintrag@dl1250pb.de`). Der Mail-Zeitgeber verarbeitet diese Meldungen auch während der Wartung. Ist SMTP vorübergehend nicht erreichbar, bleiben die Meldungen in der Warteschlange. Die Zahl ausstehender Betriebsmeldungen steht unter **Status**.
+
 ## Nextcloud und SMTP
 
 Die Angaben unter **Einstellungen** in den Abschnitten **Nextcloud**, **SMTP** und **Betrieb** ergänzen. Vorhandene Werte aus `/etc/sondercall/config.toml` dienen als Ausgangspunkt. Im Web gespeicherte Werte haben Vorrang.

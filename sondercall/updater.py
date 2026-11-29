@@ -12,8 +12,9 @@ import time
 import urllib.request
 from pathlib import Path
 
+from .operations import record, report
 from .settings import Settings
-from .storage import MANUAL_MAINTENANCE, backup, db, lock
+from .storage import ERROR_MAINTENANCE, MANUAL_MAINTENANCE, UPDATE_MAINTENANCE, backup, db, lock
 
 SHA = re.compile(r"[0-9a-f]{40}")
 REMOTE = re.compile(r"(?:https://github\.com/|git@github\.com:)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -226,11 +227,12 @@ class Worker:
                 self.health(self.s, release.name)
             except Exception:
                 self.rollback(record)
-                return
+                return False
             self.status(job, "Erfolgreich", done=True)
             self.journal.unlink()
             sync_dir(self.journal.parent)
             self.prune({previous.name, release.name})
+            return True
 
     def prune(self, keep):
         for path in self.releases.iterdir():
@@ -242,25 +244,36 @@ class Worker:
 
     def process(self):
         with lock(self.s.state, "update", blocking=False):
+            interrupted = (self.s.state / UPDATE_MAINTENANCE).exists()
+            fault = self.s.state / ERROR_MAINTENANCE
             if self.journal.exists():
-                record = json.loads(self.journal.read_text())
+                recovery = json.loads(self.journal.read_text())
                 try:
                     with contextlib.ExitStack() as stack:
                         stack.enter_context(lock(self.s.state, "gate"))
                         self.drain(stack)
-                        self.rollback(record)
+                        self.rollback(recovery)
                 except Exception:
-                    self.status(record["job"], "Rückfall fehlgeschlagen", done=True,
+                    self.status(recovery["job"], "Rückfall fehlgeschlagen", done=True,
                                 detail="Buchungen und Änderungen sind gesperrt. Slot im Betriebsprotokoll prüfen.")
+                if interrupted or not fault.exists():
+                    report(self.s.state, "update_error")
                 return True
-            if (self.s.state / MANUAL_MAINTENANCE).exists():
+            if interrupted:
+                report(self.s.state, "update_error")
+                self.status_interrupted()
+                return True
+            if fault.exists() or (self.s.state / MANUAL_MAINTENANCE).exists():
                 return False
             with db(self.s.db) as connection:
                 job = connection.execute("SELECT * FROM jobs WHERE finished IS NULL").fetchone()
             if not job:
                 return False
             job_id = job["id"]
+            installing = job["action"] == "install"
             try:
+                if installing:
+                    record(self.s.state, "update_start")
                 previous = self.current()
                 self.status(job_id, "Vorbereiten")
                 with tempfile.TemporaryDirectory(prefix="sondercall-git-") as folder:
@@ -269,12 +282,17 @@ class Worker:
                     self.status(job_id, "Vorbereiten", target=commit)
                     if commit == previous.name:
                         self.status(job_id, "Bereits aktuell", done=True)
+                        if installing:
+                            report(self.s.state, "update_success")
                     elif job["action"] == "check":
                         self.status(job_id, "Update verfügbar", done=True)
                     else:
                         release = self.prepare(repo, commit, previous)
-                        self.activate(job_id, release, previous)
+                        successful = self.activate(job_id, release, previous)
+                        report(self.s.state, "update_success" if successful else "update_error")
             except Exception as error:
+                if installing:
+                    report(self.s.state, "update_error")
                 if self.journal.exists():
                     self.status(job_id, "Rückfall fehlgeschlagen", done=True,
                                 detail="Buchungen und Änderungen bleiben gesperrt.")
@@ -282,6 +300,12 @@ class Worker:
                     detail = str(error) if isinstance(error, UpdateError) else "Interner Fehler bei der Update-Verarbeitung."
                     self.status(job_id, "Update fehlgeschlagen", done=True, detail=detail)
             return True
+
+    def status_interrupted(self):
+        with db(self.s.db) as connection:
+            job = connection.execute("SELECT id FROM jobs WHERE finished IS NULL AND action='install'").fetchone()
+        if job:
+            self.status(job["id"], "Update fehlgeschlagen", done=True, detail="Das Update wurde unterbrochen.")
 
 
 def main():

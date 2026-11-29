@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .booking import UTC, book, parse_date, parse_time
+from .operations import report
 from .settings import Settings
 from .storage import Maintenance, active, admission, normalize
 from .voice import PromptVoice
@@ -202,6 +203,8 @@ def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now
                 if choice == "0" or phone.hung_up:
                     return
                 result = reserve(settings, number, call, start, end, details=tuple(details))
+                if result == "technical":
+                    report(settings.state, "calendar_error")
                 phone.say({
                     "success": ("Deine Reservierung wurde erfolgreich eingetragen. "
                                 f"Du darfst {spell(settings.special)} erst nutzen, wenn deine Bestätigung per E-Mail eingetroffen ist."),

@@ -1,13 +1,14 @@
 import fcntl
+import os
 import re
 import sqlite3
+import stat
 from contextlib import contextmanager
 from pathlib import Path
 
-import phonenumbers
-
-
 def normalize(value, country):
+    import phonenumbers
+
     if not re.fullmatch(r"[+0-9 ()./-]+", value) or not re.fullmatch(r"\+[1-9][0-9]{0,2}", country):
         raise ValueError("Ungültige Telefonnummer.")
     number = re.sub(r"[ ()./-]", "", value)
@@ -64,7 +65,10 @@ def backup(source, destination):
 
 @contextmanager
 def lock(state, name, *, shared=False, blocking=True):
-    with (state / (name + ".lock")).open("a+b") as handle:
+    fd = os.open(state / (name + ".lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o666)
+    with os.fdopen(fd, "r+b") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise OSError("Sperrdatei ist keine reguläre Datei.")
         flags = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
         fcntl.flock(handle, flags | (0 if blocking else fcntl.LOCK_NB))
         yield
@@ -75,6 +79,8 @@ class Maintenance(Exception):
 
 
 MANUAL_MAINTENANCE = "maintenance-manual"
+UPDATE_MAINTENANCE = "maintenance-update"
+ERROR_MAINTENANCE = "maintenance-error"
 
 
 @contextmanager
@@ -84,7 +90,7 @@ def admission(settings, name, *, allow_manual=False):
             with lock(settings.state, "gate", shared=True, blocking=False):
                 markers = ("maintenance", "recovery.json")
                 if not allow_manual:
-                    markers += (MANUAL_MAINTENANCE,)
+                    markers += (MANUAL_MAINTENANCE, UPDATE_MAINTENANCE, ERROR_MAINTENANCE)
                 if any((settings.state / item).exists() for item in markers):
                     raise Maintenance
             yield
