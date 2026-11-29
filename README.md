@@ -4,7 +4,7 @@ Berechtigte Funkamateure reservieren DL1250PB per Telefon. Asterisk führt auf D
 
 **Für Anrufende:** Von einer freigegebenen Rufnummer anrufen, mit `9` eine Aktivierung beginnen und den Zeitraum am Ende mit `1` bestätigen. DL1250PB darf erst nach Eingang der Bestätigung per E-Mail genutzt werden. Änderungen und Stornierungen gehen an [qso@dl1250pb.de](mailto:qso@dl1250pb.de). [Öffentlicher Kalender](https://dl1250pb.de/#kalender)
 
-**Für die Einrichtung:** [Installation per PuTTY](#installation-per-putty) · [Nextcloud und SMTP](#nextcloud-und-smtp) · [SIP und Testanruf](#sip-telekom-und-testanruf) · [Software aktualisieren](#aktualisieren)
+**Für die Einrichtung:** [Installation per PuTTY](#installation-per-putty) · [Betriebsstatus](#betriebsstatus-im-web) · [Nextcloud und SMTP](#nextcloud-und-smtp) · [SIP und Testanruf](#sip-telekom-und-testanruf) · [Software aktualisieren](#aktualisieren)
 
 ## Installation im Proxmox-LXC
 
@@ -14,7 +14,7 @@ Einen dedizierten **unprivilegierten Debian-13-LXC (Trixie)** mit systemd, stabi
 
 1. In PuTTY den **Container** öffnen und als root anmelden.
 2. Die bereitgestellte Datei `dl1250pb-putty-install.sh` als Text öffnen, den gesamten Inhalt kopieren und in PuTTY einfügen. Das Skript enthält einen festen Projektstand aus `main` einschließlich Git-Historie. Internetzugang braucht es für Debian-Pakete, Python-Abhängigkeiten und den Asterisk-Build.
-3. Wenn die Webverwaltung ihren installierten Commit meldet, bei der Passwortabfrage ein neues Betreiberpasswort mit mindestens 12 Zeichen setzen und wiederholen. Ein bereits eingerichtetes Passwort wird beibehalten.
+3. Wenn die Webverwaltung auf Port 80 ihren installierten Commit meldet, bei der Passwortabfrage ein neues Betreiberpasswort mit mindestens 12 Zeichen setzen und wiederholen. Ein bereits eingerichtetes Passwort wird beibehalten.
 4. [Nextcloud und SMTP](#nextcloud-und-smtp) und danach [SIP](#sip-telekom-und-testanruf) lokal konfigurieren. Anschließend die erste Rufnummer freigeben und den [Testanruf](#erster-testanruf) durchführen.
 
 Auf einem Rechner mit dem Git-Checkout lässt sich die Einfügedatei für den aktuellen, eingecheckten Stand von `main` erzeugen.
@@ -35,7 +35,7 @@ cd /root/sondercall-src
 bash deploy/install.sh
 ~~~
 
-Beide Installationswege verwenden denselben Projektinstaller. Debian liefert unter anderem Python, eSpeak NG und SoX. Der Installer baut Asterisk 22 LTS (22.12.0) aus dem offiziellen Upstream-Commit und PJPROJECT 2.17. Beide Archive haben fest hinterlegte SHA-256-Prüfsummen. Die Build-Pakete stehen in [deploy/install-asterisk.sh](deploy/install-asterisk.sh). Bestehende Asterisk-Konfigurationsdateien bleiben erhalten. Das Skript startet Webverwaltung, Update-Worker und Mail-Timer. Asterisk erst nach SIP-Einrichtung aktivieren.
+Beide Installationswege verwenden denselben Projektinstaller. Debian liefert unter anderem Python, Nginx, eSpeak NG und SoX. Der Installer baut Asterisk 22 LTS (22.12.0) aus dem offiziellen Upstream-Commit und PJPROJECT 2.17. Beide Archive haben fest hinterlegte SHA-256-Prüfsummen. Die Build-Pakete stehen in [deploy/install-asterisk.sh](deploy/install-asterisk.sh). Bestehende Asterisk-Konfigurationsdateien bleiben erhalten. Das Skript startet Nginx, Webverwaltung, Update-Worker, Mail- und SIP-Status-Timer. Asterisk erst nach SIP-Einrichtung aktivieren.
 
 ### Anmeldung, Tunnel und HTTPS
 
@@ -46,22 +46,23 @@ cd /opt/sondercall/current
 runuser --pty -u sondercall-web -- sh -c 'umask 0007; exec .venv/bin/python -m sondercall.manage password'
 ~~~
 
-Am eigenen Rechner SSH-Tunnel öffnen und danach im Browser http://127.0.0.1:8765/ aufrufen.
+Die Verwaltung ist aus einem zugelassenen internen IPv4-Netz über `http://CONTAINER-IP/` auf **Port 80** erreichbar. Nginx erlaubt standardmäßig private IPv4-Netze und Loopback. In der Proxmox-Firewall TCP 80 gezielt für das eigene Verwaltungsnetz freigeben. Die [Nginx-Konfiguration](deploy/nginx-http.conf) liegt nach der Installation unter `/etc/nginx/sites-available/sondercall-http`. Für andere VPN-Adressbereiche die Freigaben dort lokal anpassen und nach `nginx -t` Nginx neu laden.
+
+Wenn der Zugang über SSH erfolgen soll, am eigenen Rechner einen Tunnel öffnen und anschließend im Browser http://127.0.0.1:8765/ aufrufen. Port 8765 ist hier der lokale Port am eigenen Rechner. Der Tunnel führt zum Port 80 des Containers.
 
 ~~~sh
-ssh -N -L 8765:127.0.0.1:8765 betreiber@container
+ssh -N -L 8765:127.0.0.1:80 betreiber@container
 ~~~
 
-Für dauerhaften Zugang aus LAN oder VPN mit HTTPS die [Nginx-Vorlage](deploy/nginx.conf.example) mit tatsächlicher LAN-IP, internem DNS-Namen, erlaubtem Netz und einem vertrauten Serverzertifikat nach /etc/nginx/sites-available/sondercall übernehmen:
+Port 80 verwendet unverschlüsseltes HTTP. Für Zugriff außerhalb des vertrauenswürdigen Verwaltungsnetzes den SSH-Tunnel oder HTTPS nutzen. Für HTTPS die [Nginx-Vorlage](deploy/nginx.conf.example) mit tatsächlicher LAN-IP, internem DNS-Namen, erlaubtem Netz und einem vertrauten Serverzertifikat nach /etc/nginx/sites-available/sondercall übernehmen.
 
 ~~~sh
-apt-get install -y nginx
 ln -s /etc/nginx/sites-available/sondercall /etc/nginx/sites-enabled/sondercall
 nginx -t
 systemctl reload nginx
 ~~~
 
-In /etc/sondercall/config.toml für HTTPS `secure_cookie = true` setzen und den Webdienst neu starten. Danach die interne HTTPS-Adresse zum Anmelden verwenden. In der Proxmox-Firewall HTTPS auf das LAN/VPN beschränken und eine ungenutzte Nginx-Standardseite deaktivieren. Für die Verwaltung gibt es keine öffentliche Freigabe.
+In /etc/sondercall/config.toml für HTTPS `secure_cookie = true` setzen und den Webdienst neu starten. Danach die interne HTTPS-Adresse zum Anmelden verwenden. In der Proxmox-Firewall HTTPS auf das Verwaltungsnetz beschränken.
 
 Anmelden und eine Zuordnung aus Rufnummer, persönlichem Rufzeichen und Teilnehmer-E-Mail speichern. „Freigegeben“ markieren. Eine Nummer ist eindeutig. Mehrere Nummern können das gleiche Rufzeichen haben. Eine Zuordnung ohne E-Mail führt zu keiner persönlichen Bestätigung. Damit kann der Teilnehmer die am Telefon genannte Voraussetzung für die Nutzung nicht erfüllen.
 
@@ -76,6 +77,12 @@ Anmelden und eine Zuordnung aus Rufnummer, persönlichem Rufzeichen und Teilnehm
 | SIP-Konto und Provider einrichten | `/etc/asterisk/pjsip.conf` im Container |
 
 Der Webdienst hat Leserechte auf die Anwendungskonfiguration. Änderungen an Zugangsdaten und SIP bleiben der lokalen Einrichtung vorbehalten.
+
+### Betriebsstatus im Web
+
+Nach der Anmeldung **Status** öffnen. Die Übersicht zeigt Webzugang, Datenbank, Asterisk und SIP-Registrierung, Update-Dienst, Mail-Zeitgeber sowie die Anzahl fälliger, geplanter, versandter und verworfener Mails. Der SIP-Status wird ungefähr alle 30 Sekunden aktualisiert.
+
+**Verbindungen prüfen** fragt den CalDAV-Kalender nach Erreichbarkeit und gemeldeten Rechten ab und baut eine SMTP-Verbindung mit TLS und gegebenenfalls Anmeldung auf. Der Test legt keinen Termin an und sendet keine Mail. Ob der Anbieter einen echten Anruf zustellt und ob eine Nachricht am Postfach ankommt, zeigt der [erste Testanruf](#erster-testanruf).
 
 ## Nextcloud und SMTP
 
@@ -174,7 +181,7 @@ systemctl restart sondercall-web sondercall-update
 3. Der getrennte Worker installiert und prüft das Release in eigener virtueller Umgebung. Erst zur Aktivierung werden neue Anrufe und administrative Schreibzugriffe gesperrt. Der Worker wartet standardmäßig bis zu 180 Sekunden auf bereits laufende Gespräche und Schreibvorgänge. Nach SQLite-Backup und Migration schaltet er den aktiven Verweis atomar um, startet die Webverwaltung neu und vergleicht den laufenden Commit per HTTP. Asterisk bleibt aktiv. Neue Aufrufe des AGI und Mailers verwenden danach den aktiven Stand.
 4. Bei „Bereits aktuell“ gibt es keinen Neustart. Bei einer fehlgeschlagenen Aktivierung wird der vorherige Stand samt SQLite-Backup wiederhergestellt und geprüft. Wenn der Rückfall selbst scheitert, bleiben Buchungen und Änderungen gesperrt und der Worker versucht es erneut. Nach einem Erfolg werden der aktive und der vorherige Release-Stand sowie die fünf jüngsten automatischen SQLite-Sicherungen behalten.
 
-Änderungen unter deploy/ oder am Update-Worker sind Systemänderungen. Der Worker bricht die automatische Aktivierung ab. Solche Releases in einem geprüften Wartungsfenster manuell einrichten. Ein dokumentierter Weg ist ein frischer LXC mit neuem freigegebenem Commit und Wiederherstellung der lokalen Konfiguration, Ansagen und SQLite-Datei. Beim Wechsel genau einen LXC mit SIP und Kalender-Schreibzugriff aktiv lassen.
+Änderungen unter `deploy/`, am Update-Worker oder am SIP-Statussammler sind Systemänderungen. Der Worker bricht die automatische Aktivierung ab. Solche Releases in einem geprüften Wartungsfenster manuell einrichten. Ein dokumentierter Weg ist ein frischer LXC mit neuem freigegebenem Commit und Wiederherstellung der lokalen Konfiguration, Ansagen und SQLite-Datei. Beim Wechsel genau einen LXC mit SIP und Kalender-Schreibzugriff aktiv lassen.
 
 ### Dienste und Pfade
 
@@ -186,13 +193,15 @@ systemctl restart sondercall-web sondercall-update
 | /var/lib/sondercall/ | SQLite mit Rufnummern, E-Mails, Passwort-Hash, Mailwarteschlange und Update-Status sowie Sperrdateien. |
 | /var/backups/sondercall/ | Automatische konsistente SQLite-Sicherungen, vom Update-Worker verwaltet. |
 | /var/lib/sondercall-audio/ | Temporäre Dateien gehören Asterisk. Eigene Aufnahmen pflegt root. |
+| /var/lib/sondercall-sip/ | Status und Prüfzeitpunkt der SIP-Registrierung, ohne Kontodaten. |
+| nginx und sondercall-sip-status.timer | Nginx stellt die Verwaltung auf Port 80 bereit. Der SIP-Timer liest den Registrierungsstatus als Asterisk-Benutzer. |
 | sondercall-web und sondercall-mail | Web und Mail laufen als sondercall-web. |
 | sondercall-update und sondercall-asterisk | Getrennte Dienste als sondercall-update bzw. asterisk. |
 
 ~~~sh
-systemctl status sondercall-web sondercall-update sondercall-mail.timer sondercall-asterisk
-curl --fail http://127.0.0.1:8765/health
-journalctl -u sondercall-web -u sondercall-update -u sondercall-mail -n 60 --no-pager
+systemctl status nginx sondercall-web sondercall-update sondercall-mail.timer sondercall-asterisk sondercall-sip-status.timer
+curl --fail http://127.0.0.1/health
+journalctl -u nginx -u sondercall-web -u sondercall-update -u sondercall-mail -n 60 --no-pager
 ~~~
 
 ### Sicherung, Wartung und manueller Rückfall

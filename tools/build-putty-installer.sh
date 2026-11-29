@@ -82,7 +82,7 @@ bash "$checkout/deploy/install.sh"
 
 ready=false
 for ((attempt=0; attempt<20; attempt++)); do
-    if response=$(curl --silent --fail --max-time 2 http://127.0.0.1:8765/health) &&
+    if response=$(curl --silent --fail --max-time 2 http://127.0.0.1/health) &&
         [[ $response == *"\"commit\":\"$commit\""* ]]; then
         ready=true
         break
@@ -90,7 +90,7 @@ for ((attempt=0; attempt<20; attempt++)); do
     sleep 1
 done
 if [[ $ready != true ]]; then
-    fail 'Die Webverwaltung meldet den installierten Commit nicht. Details mit journalctl -u sondercall-web -n 60 --no-pager prüfen.'
+    fail 'Die Webverwaltung auf Port 80 meldet den installierten Commit nicht. Details mit journalctl -u nginx -u sondercall-web -n 60 --no-pager prüfen.'
 fi
 
 cd /opt/sondercall/current
@@ -112,8 +112,9 @@ if [[ $admin == 0 ]]; then
     fi
 fi
 
-printf '\nWebverwaltung für Commit %.12s geprüft.\n' "$commit"
+printf '\nWebverwaltung auf Port 80 für Commit %.12s geprüft.\n' "$commit"
 printf '%s\n' \
+    'Im internen Netz im Browser http://CONTAINER-IP/ öffnen. Nach der Anmeldung zeigt Status die Betriebsbereitschaft.' \
     'Lokale Konfiguration: /etc/sondercall/config.toml für Nextcloud und SMTP, /etc/asterisk/pjsip.conf für SIP.' \
     'Asterisk erst nach der SIP-Konfiguration starten.' \
     "Erster Testanruf und Zugriff per SSH-Tunnel: $checkout/README.md"

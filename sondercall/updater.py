@@ -144,10 +144,12 @@ class Worker:
                         if not (item.isfile() or item.isdir()):
                             raise UpdateError("Release enthält nicht unterstützte Dateitypen.")
                     tar.extractall(release, filter="data")
+            protected = ("sondercall/updater.py", "sondercall/sip_status.py")
             if (not tree_equal(release / "deploy", previous / "deploy")
-                    or not filecmp.cmp(release / "sondercall/updater.py",
-                                       previous / "sondercall/updater.py", shallow=False)):
-                raise UpdateError("Systemdateien oder Update-Worker geändert. Manuelle Installation erforderlich.")
+                    or any(not (release / path).is_file() or not (previous / path).is_file()
+                           or not filecmp.cmp(release / path, previous / path, shallow=False)
+                           for path in protected)):
+                raise UpdateError("Systemdateien geändert. Manuelle Installation erforderlich.")
             (release / "COMMIT").write_text(commit + "\n")
             self.install_dependencies(release)
             self.verify_release(release)

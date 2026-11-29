@@ -120,14 +120,14 @@ def overlaps(payload, start, end, zone):
 
 
 class CalDAVStore:
-    def __init__(self, settings):
+    def __init__(self, settings, *, timeout=15):
         url = urlsplit(settings.calendar)
         if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment:
             raise CalendarError
         self.url = settings.calendar.rstrip("/") + "/"
         self.client = caldav.DAVClient(
             url=self.url, username=settings.username, password=settings.password,
-            timeout=15, enable_rfc6764=False, ssl_verify_cert=True, rate_limit_handle=False,
+            timeout=timeout, enable_rfc6764=False, ssl_verify_cert=True, rate_limit_handle=False,
         )
 
     def query(self, start, end):

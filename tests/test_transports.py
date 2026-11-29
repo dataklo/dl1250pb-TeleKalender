@@ -15,6 +15,7 @@ from sondercall.booking import CalDAVStore, CalendarError, book
 from sondercall.notifications import send
 from sondercall.settings import Settings
 from sondercall.storage import db, migrate
+from sondercall.system_status import check_calendar, check_smtp
 
 
 class CalendarHandler(BaseHTTPRequestHandler):
@@ -31,6 +32,17 @@ class CalendarHandler(BaseHTTPRequestHandler):
             self.response(400, "text/plain")
             return
         self.response(207, "application/xml", b'<d:multistatus xmlns:d="DAV:"/>')
+
+    def do_PROPFIND(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path != "/calendar/" or self.headers.get("Depth") != "0" or b"current-user-privilege-set" not in body:
+            self.response(400, "text/plain")
+            return
+        self.response(207, "application/xml", b"""<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+          <d:response><d:href>/calendar/</d:href><d:propstat><d:prop>
+          <d:resourcetype><d:collection/><c:calendar/></d:resourcetype>
+          <d:current-user-privilege-set><d:privilege><d:write/></d:privilege></d:current-user-privilege-set>
+          </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>""")
 
     def do_GET(self):
         payload = self.server.events.get(self.path)
@@ -67,6 +79,8 @@ class SMTPHandler(socketserver.BaseRequestHandler):
                     tls = True
                 elif tls and command.upper().startswith(b"MAIL FROM:"):
                     connection.sendall(b"250 sender OK\r\n")
+                elif tls and command.upper() == b"NOOP\r\n":
+                    connection.sendall(b"250 alive\r\n")
                 elif tls and command.upper().startswith(b"RCPT TO:"):
                     self.server.recipient = command
                     connection.sendall(b"250 recipient OK\r\n")
@@ -123,7 +137,8 @@ class TransportTests(unittest.TestCase):
         server.events = {}
         self.server(server)
         with tempfile.TemporaryDirectory() as folder:
-            settings = Settings(state=Path(folder), calendar=f"https://127.0.0.1:{server.server_port}/calendar/")
+            settings = Settings(state=Path(folder), calendar=f"https://127.0.0.1:{server.server_port}/calendar/",
+                                username="fixture", password="fixture-only")
             migrate(settings.db)
             with db(settings.db) as connection:
                 connection.execute("INSERT INTO numbers(number,call,active,note) VALUES('+12025550110','DL1ABC',1,'')")
@@ -131,6 +146,8 @@ class TransportTests(unittest.TestCase):
             end = start + timedelta(hours=1)
             with patch.dict(os.environ, {"REQUESTS_CA_BUNDLE": self.cert, "SSL_CERT_FILE": self.cert,
                                          "NO_PROXY": "127.0.0.1,localhost"}):
+                self.assertEqual(check_calendar(settings)[0], "Erreichbar")
+                self.assertFalse(server.events)
                 self.assertEqual(book(settings, "+12025550110", "DL1ABC", start, end,
                                       details=("80m, ssb",)), "success")
                 self.assertEqual(book(settings, "+12025550110", "DL1ABC", start, end), "success")
@@ -152,6 +169,8 @@ class TransportTests(unittest.TestCase):
         message["Subject"] = "Küchenzeit"
         message.set_content("80m, ssb")
         with patch.dict(os.environ, {"SSL_CERT_FILE": self.cert}):
+            self.assertEqual(check_smtp(settings)[0], "Erreichbar")
+            self.assertFalse(hasattr(server, "recipient"))
             send(settings, "om@example.test", message)
         self.assertIn(b"om@example.test", server.recipient)
         self.assertIn(b"80m, ssb", server.received)

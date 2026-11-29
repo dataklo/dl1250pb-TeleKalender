@@ -5,6 +5,7 @@ server {
     ssl_certificate /etc/nginx/ssl/sondercall-fullchain.pem;
     ssl_certificate_key /etc/nginx/ssl/sondercall.key;
     ssl_protocols TLSv1.2 TLSv1.3;
+    access_log off;
     allow 192.0.2.0/24;
     deny all;
     location = /health { return 404; }

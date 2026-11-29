@@ -2,6 +2,7 @@ import re
 import smtplib
 import ssl
 import time
+from contextlib import contextmanager
 from email.message import EmailMessage
 
 from .storage import Maintenance, admission, db, lock
@@ -31,17 +32,23 @@ def enqueue(settings, uid, number, title, start, end, now):
         )
 
 
-def send(settings, recipient, message):
+@contextmanager
+def smtp_session(settings, *, timeout=15):
     context = ssl.create_default_context()
     if settings.smtp_port == 465:
-        client = smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=15, context=context)
+        client = smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=timeout, context=context)
     else:
-        client = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15)
+        client = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=timeout)
     with client:
         if settings.smtp_port != 465:
             client.starttls(context=context)
         if settings.smtp_user:
             client.login(settings.smtp_user, settings.smtp_password)
+        yield client
+
+
+def send(settings, recipient, message):
+    with smtp_session(settings) as client:
         client.send_message(message, from_addr=settings.smtp_from, to_addrs=[recipient])
 
 

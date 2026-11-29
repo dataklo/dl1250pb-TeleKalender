@@ -1,0 +1,10 @@
+[Unit]
+Description=SIP-Statusdatensatz für Sondercall auffrischen
+
+[Timer]
+OnActiveSec=1s
+OnUnitActiveSec=30s
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target

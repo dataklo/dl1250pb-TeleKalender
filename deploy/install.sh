@@ -14,7 +14,7 @@ if [[ -L /opt/sondercall/current && $(readlink /opt/sondercall/current) != "rele
     exit 1
 fi
 apt-get update
-apt-get install -y git python3 python3-venv sudo ca-certificates curl openssl espeak-ng sox openssh-client
+apt-get install -y git python3 python3-venv sudo ca-certificates curl openssl espeak-ng sox openssh-client nginx
 "$src/deploy/install-asterisk.sh"
 getent group sondercall >/dev/null || groupadd --system sondercall
 getent group asterisk >/dev/null || groupadd --system asterisk
@@ -26,6 +26,7 @@ done
 install -d -o sondercall-update -g sondercall -m 2750 /opt/sondercall /opt/sondercall/releases
 install -d -o sondercall-update -g sondercall -m 0700 /var/backups/sondercall
 install -d -o root -g sondercall -m 2770 /var/lib/sondercall
+install -d -o asterisk -g sondercall -m 2750 /var/lib/sondercall-sip
 install -d -o root -g sondercall -m 0750 /etc/sondercall
 install -d -o root -g asterisk -m 0750 /etc/asterisk
 install -d -o asterisk -g asterisk -m 0750 /var/lib/asterisk /var/lib/asterisk/agi-bin \
@@ -51,6 +52,7 @@ fi
 install -o root -g asterisk -m 0750 deploy/sondercall-agi /var/lib/asterisk/agi-bin/sondercall-agi
 install -o root -m 0755 deploy/sondercall-web /usr/local/lib/sondercall/web
 install -o root -m 0755 deploy/sondercall-mail /usr/local/lib/sondercall/mail
+install -o root -g root -m 0644 sondercall/sip_status.py /usr/local/lib/sondercall/sip_status.py
 for unit in deploy/*.service deploy/*.timer; do install -m 0644 "$unit" /etc/systemd/system/; done
 printf '%s\n' 'sondercall-update ALL=(root) NOPASSWD: /usr/bin/systemctl restart sondercall-web.service' > /etc/sudoers.d/sondercall-update
 chmod 0440 /etc/sudoers.d/sondercall-update
@@ -87,5 +89,6 @@ test -f /var/lib/sondercall/state.sqlite3
 chown sondercall-update:sondercall /var/lib/sondercall/state.sqlite3
 chmod 0660 /var/lib/sondercall/state.sqlite3
 systemctl daemon-reload
-systemctl enable --now sondercall-web.service sondercall-update.service sondercall-mail.timer
+systemctl enable --now sondercall-web.service sondercall-update.service sondercall-mail.timer sondercall-sip-status.timer
+"$src/deploy/install-http-proxy.sh"
 printf 'Installiert: %s\nAsterisk erst nach lokaler SIP-Konfiguration aktivieren. Siehe README.md.\n' "$commit"

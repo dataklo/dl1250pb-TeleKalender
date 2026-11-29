@@ -1,0 +1,115 @@
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from lxml import etree
+from werkzeug.security import generate_password_hash
+
+from sondercall.settings import Settings
+from sondercall.storage import db, migrate
+from sondercall.system_status import check_calendar, check_smtp, services
+from sondercall.web import create_app
+
+
+class StatusTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.settings = Settings(state=Path(directory.name), secret="status-test-key" * 4)
+        migrate(self.settings.db)
+        with db(self.settings.db) as connection:
+            connection.execute("INSERT INTO admin VALUES(1,?)",
+                               (generate_password_hash("status-test-password"),))
+        self.client = create_app(self.settings).test_client()
+
+    @staticmethod
+    def csrf(response):
+        return re.search(rb'name="csrf" value="([^"]+)"', response.data)[1].decode()
+
+    def test_status_requires_login_and_never_probes_on_get(self):
+        self.assertEqual(self.client.get("/status").status_code, 302)
+        self.assertEqual(self.client.post("/status").status_code, 401)
+        csrf = self.csrf(self.client.get("/login"))
+        response = self.client.post("/login", data={
+            "csrf": csrf, "password": "status-test-password",
+        })
+        self.assertEqual(response.status_code, 302)
+        with db(self.settings.db) as connection:
+            connection.execute(
+                """INSERT INTO notifications(uid,kind,recipient,starts,ends,title,due,state)
+                   VALUES ('uid','confirmation','private@example.test',0,0,'private-call',0,'pending')"""
+            )
+        with patch("sondercall.web.connections") as probe, patch(
+            "sondercall.web.sip_status", return_value=("Registriert", "SIP läuft.")
+        ):
+            probe.return_value = {"calendar": ("Erreichbar", "Kalender gelesen."),
+                                  "smtp": ("Prüfung fehlgeschlagen", "SMTP prüfen.")}
+            page = self.client.get("/status")
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("Registriert", page.get_data(as_text=True))
+            self.assertIn("Fällig</dt><dd>1", page.get_data(as_text=True))
+            self.assertNotIn(b"private@example.test", page.data)
+            self.assertNotIn(b"private-call", page.data)
+            probe.assert_not_called()
+            self.assertEqual(self.client.post("/status", data={"csrf": "falsch"}).status_code, 403)
+            probe.assert_not_called()
+            response = self.client.post("/status", data={"csrf": self.csrf(page)}, follow_redirects=True)
+            self.assertEqual(response.status_code, 200)
+            probe.assert_called_once_with(self.settings)
+            content = response.get_data(as_text=True)
+            self.assertIn("Kalender gelesen.", content)
+            self.assertIn("Prüfung fehlgeschlagen", content)
+            self.assertIn("Zuletzt in dieser Sitzung geprüft", content)
+
+    def test_caldav_probe_checks_calendar_resource_and_write_privilege(self):
+        self.settings.calendar = "https://calendar.example.test/private"
+        self.settings.username = "fixture"
+        self.settings.password = "calendar-secret"
+        template = """<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+          <d:response><d:propstat><d:status>HTTP/1.1 200 OK</d:status><d:prop>
+            <d:resourcetype><d:collection/><c:calendar/></d:resourcetype>
+            <d:current-user-privilege-set><d:privilege><d:PRIVILEGE/></d:privilege></d:current-user-privilege-set>
+          </d:prop></d:propstat></d:response></d:multistatus>"""
+        with patch("sondercall.system_status.CalDAVStore") as constructor:
+            client = constructor.return_value.client
+            for privilege, label in (("read", "Schreibrecht fehlt"), ("write", "Erreichbar")):
+                response = SimpleNamespace(
+                    status=207, tree=etree.fromstring(template.replace("PRIVILEGE", privilege))
+                )
+                client.request.return_value = response
+                self.assertEqual(check_calendar(self.settings)[0], label)
+            self.assertEqual(client.request.call_args.args[1], "PROPFIND")
+            self.assertEqual(client.request.call_args.args[-1], {"Depth": "0"})
+            client.request.side_effect = OSError("calendar-secret")
+            self.assertNotIn("calendar-secret", " ".join(check_calendar(self.settings)))
+
+    def test_smtp_check_opens_session_without_sending_mail_or_leaking_errors(self):
+        self.settings.smtp_host = "mail.example.test"
+        self.settings.smtp_from = "operator@example.test"
+        self.settings.smtp_user = "fixture"
+        self.settings.smtp_password = "smtp-secret"
+        client = MagicMock()
+        client.noop.return_value = (250, b"OK")
+        with patch("sondercall.system_status.smtp_session") as session:
+            session.return_value.__enter__.return_value = client
+            self.assertEqual(check_smtp(self.settings)[0], "Erreichbar")
+            session.assert_called_once_with(self.settings, timeout=4)
+            client.send_message.assert_not_called()
+            client.noop.side_effect = OSError("smtp-secret")
+            self.assertNotIn("smtp-secret", " ".join(check_smtp(self.settings)))
+
+    def test_services_use_fixed_units_and_report_missing_units(self):
+        output = ("Id=nginx.service\nLoadState=loaded\nActiveState=active\n\n"
+                  "Id=sondercall-web.service\nLoadState=not-found\nActiveState=inactive\n")
+        with patch("sondercall.system_status.subprocess.run", return_value=SimpleNamespace(stdout=output)) as runner:
+            states = dict(services())
+            self.assertEqual(states["Webzugang auf Port 80"], "Aktiv")
+            self.assertEqual(states["Webverwaltung"], "Nicht installiert")
+            self.assertEqual(states["Asterisk"], "Unbekannt")
+            self.assertEqual(runner.call_args.args[0][0], "/usr/bin/systemctl")
+            runner.side_effect = subprocess.TimeoutExpired("systemctl", 2)
+            self.assertTrue(all(state == "Unbekannt" for _, state in services()))

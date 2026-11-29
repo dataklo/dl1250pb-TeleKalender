@@ -20,5 +20,5 @@ jobs:
       - run: python -m pip install --only-binary=:all: -r requirements.txt
       - run: python -m unittest discover -s tests -v
       - run: python -m sondercall.manage verify
-      - run: bash -n deploy/install.sh && bash -n deploy/install-asterisk.sh
+      - run: bash -n deploy/install.sh && bash -n deploy/install-asterisk.sh && bash -n deploy/install-http-proxy.sh && bash -n tools/build-putty-installer.sh
       - run: sh -n deploy/sondercall-agi && sh -n deploy/sondercall-web && sh -n deploy/sondercall-mail

@@ -2,7 +2,7 @@ import hmac
 import secrets
 import sqlite3
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
@@ -10,7 +10,9 @@ from werkzeug.security import check_password_hash
 
 from .notifications import email_address
 from .settings import Settings, callsign
+from .sip_status import read_status as sip_status
 from .storage import Maintenance, admission, db, lock, normalize
+from .system_status import configured, connections, mail_counts, services
 
 
 def create_app(settings=None):
@@ -121,6 +123,25 @@ def create_app(settings=None):
         return render_template("index.html", rows=rows, selected=selected, q=query, status=status,
                                job=job, checked=checked, last_install=last_install,
                                commit=commit, version=version, updates=bool(settings.repository))
+
+    @app.get("/status")
+    def status():
+        return render_template("status.html", services=services(), sip=sip_status(),
+                               mail=mail_counts(settings), setup=configured(settings),
+                               checked=session.get("status_check"), commit=commit, version=version)
+
+    @app.post("/status")
+    def check_status():
+        try:
+            with lock(settings.state, "status-probe", blocking=False):
+                results = connections(settings)
+                session["status_check"] = {
+                    "at": datetime.now(settings.tz).strftime("%d.%m.%Y %H:%M:%S %Z"),
+                    "results": results,
+                }
+        except BlockingIOError:
+            flash("Es läuft bereits eine Verbindungsprüfung.")
+        return redirect(url_for("status"), code=303)
 
     @app.errorhandler(Maintenance)
     def maintenance(_):
