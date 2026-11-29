@@ -14,7 +14,7 @@ if [[ -L /opt/sondercall/current && $(readlink /opt/sondercall/current) != "rele
     exit 1
 fi
 apt-get update
-apt-get install -y git python3 python3-venv sudo ca-certificates espeak-ng sox openssh-client
+apt-get install -y git python3 python3-venv sudo ca-certificates curl openssl espeak-ng sox openssh-client
 "$src/deploy/install-asterisk.sh"
 getent group sondercall >/dev/null || groupadd --system sondercall
 getent group asterisk >/dev/null || groupadd --system asterisk
@@ -23,7 +23,8 @@ usermod -aG sondercall asterisk
 for user in sondercall-web sondercall-update; do
     id "$user" >/dev/null 2>&1 || useradd --system --gid sondercall --home-dir /nonexistent --shell /usr/sbin/nologin "$user"
 done
-install -d -o sondercall-update -g sondercall -m 2750 /opt/sondercall /opt/sondercall/releases /var/backups/sondercall
+install -d -o sondercall-update -g sondercall -m 2750 /opt/sondercall /opt/sondercall/releases
+install -d -o sondercall-update -g sondercall -m 0700 /var/backups/sondercall
 install -d -o root -g sondercall -m 2770 /var/lib/sondercall
 install -d -o root -g sondercall -m 0750 /etc/sondercall
 install -d -o root -g asterisk -m 0750 /etc/asterisk
@@ -70,7 +71,7 @@ fi
 bootstrap=/usr/local/lib/sondercall/bootstrap
 if [[ ! -x $bootstrap/.venv/bin/python || ! -f $bootstrap/sondercall/updater.py ]]; then
     install -d -m 0755 "$bootstrap"
-    cp -a "$src/sondercall" "$bootstrap/"
+    git archive "$commit" sondercall | tar -xf - -C "$bootstrap"
     chown -R root:root "$bootstrap"
     chmod -R a+rX "$bootstrap"
     (umask 0022; python3 -m venv "$bootstrap/.venv")

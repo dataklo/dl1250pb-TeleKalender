@@ -133,7 +133,7 @@ def contact_help(settings):
     return details or " Bitte prüfe den Kalender oder frage beim Betreiber nach."
 
 
-def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now(UTC)):
+def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now(UTC), *, release=None):
     def field(prompt, size, validate, *, skip=False):
         for _ in range(settings.attempts):
             digits = phone.digits(prompt, size)
@@ -154,8 +154,7 @@ def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now
 
     try:
         with admission(settings, "calls"):
-            running = Path(__file__).resolve().parents[1] / "COMMIT"
-            if running.is_file() and running.read_text() != (settings.root / "current/COMMIT").read_text():
+            if release is not None and release != (settings.root / "current/COMMIT").read_text().strip():
                 raise Maintenance
             try:
                 number = normalize(caller, settings.country)
@@ -249,7 +248,9 @@ def main():
     phone = AGI(settings)
     signal.signal(signal.SIGHUP, phone.hangup)
     try:
-        conversation(phone, settings, phone.env.get("agi_callerid", ""))
+        commit = Path(__file__).resolve().parents[1] / "COMMIT"
+        release = commit.read_text().strip() if commit.is_file() else None
+        conversation(phone, settings, phone.env.get("agi_callerid", ""), release=release)
     except (Hangup, BrokenPipeError):
         pass
     except Exception:

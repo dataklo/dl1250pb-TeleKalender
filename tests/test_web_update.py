@@ -14,8 +14,8 @@ from unittest.mock import patch
 from werkzeug.security import generate_password_hash
 
 from sondercall.settings import Settings
-from sondercall.storage import Maintenance, admission, db, lock, migrate
-from sondercall.updater import UpdateError, Worker
+from sondercall.storage import Maintenance, admission, backup, db, lock, migrate
+from sondercall.updater import UpdateError, Worker, atomic_json
 from sondercall.web import create_app
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -344,3 +344,27 @@ class UpdateTests(unittest.TestCase):
             page = client.get("/").get_data(as_text=True)
             self.assertIn("Vorherige Version wiederhergestellt", page)
             self.assertNotIn("Erfolgreich", page)
+
+    def test_recovery_after_worker_dies_and_failed_fallback_stays_closed(self):
+        self.enqueue()
+        with db(self.s.db) as connection:
+            job = connection.execute("SELECT id FROM jobs").fetchone()[0]
+        backup(self.s.db, self.s.backups / f"job-{job}.sqlite3")
+        atomic_json(self.worker.journal, {"job": job, "previous": self.previous})
+        with db(self.s.db) as connection:
+            connection.execute("UPDATE numbers SET note='partial migration'")
+        def offline(*_):
+            raise UpdateError("Dienst meldet sich nicht.")
+        self.worker.health = offline
+        self.worker.process()
+        self.assertEqual(self.phase(), "Rückfall fehlgeschlagen")
+        self.assertTrue(self.worker.journal.exists())
+        for name in ("calls", "admin"):
+            with self.assertRaises(Maintenance):
+                with admission(self.s, name):
+                    pass
+        self.worker.health = self.health
+        self.worker.process()
+        self.assertEqual(self.phase(), "Vorherige Version wiederhergestellt")
+        self.assertFalse(self.worker.journal.exists())
+        self.unchanged()
