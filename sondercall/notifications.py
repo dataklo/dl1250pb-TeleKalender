@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from email.message import EmailMessage
 
+from .activity import write as log_activity
 from .cancellation import CODE_BLOCK, cancellation_code
 from .operations import MESSAGES, report
 from .storage import Maintenance, admission, db, lock
@@ -129,6 +130,8 @@ def notification_message(settings, row, description, code=None):
     start = datetime.fromtimestamp(row["starts"], settings.tz).strftime(date_format)
     end = datetime.fromtimestamp(row["ends"], settings.tz).strftime(date_format)
     body = [f'Hallo {row["title"]},', "", intro, "", f"Beginn: {start}", f"Ende: {end}", *description]
+    if row["recipient"] == settings.calendar_mail and not code:
+        body.extend(("", "Dies ist die Kopie an die Kalenderadresse."))
     if settings.calendar_web and settings.calendar_web != settings.calendar_public:
         body.extend(("", "Der Kalender auf der DL1250PB-Webseite wird alle 15 Minuten aktualisiert.",
                      settings.calendar_web))
@@ -145,7 +148,7 @@ def notification_message(settings, row, description, code=None):
                          f"Dein Absagecode lautet {code[:CODE_BLOCK]} {code[CODE_BLOCK:]}.",
                          "Gib am Telefon zuerst die ersten drei und nach der Ansage die letzten drei Ziffern ein."))
         reply_method = "alternativ per E-Mail" if code else "per E-Mail"
-        body.extend(("", f"Falls du den Termin doch nicht wahrnehmen möchtest, sag bitte {reply_method} an "
+        body.extend(("", f"Falls du den Termin doch nicht wahrnehmen möchtest, sag bitte vor Beginn {reply_method} an "
                          f"{CANCELLATION_MAIL} ab, damit der Zeitraum wieder frei wird.", "",
                      "Viel Spaß bei der Aktivierung und 73", f"Das {settings.special}-Team"))
     message.set_content("\n".join(body))
@@ -216,16 +219,20 @@ def process(settings, *, store_factory=None, sender=send, timestamp=None):
                                 outcome = "sent"
                 except smtplib.SMTPRecipientsRefused:
                     postpone(settings, row, now)
+                    log_activity(settings, "E-Mail vom Empfängerserver abgelehnt")
                     continue
                 except Exception:
                     postpone(settings, row, now)
                     report(settings.state, failure)
+                    log_activity(settings, "Mailversand fehlgeschlagen" if failure == "smtp_error" else "Kalenderprüfung für E-Mail fehlgeschlagen")
                     return
                 with db(settings.db) as connection:
                     connection.execute(
                         "UPDATE notifications SET state=? WHERE uid=? AND kind=? AND recipient=?",
                         (outcome, row["uid"], row["kind"], row["recipient"]),
                     )
+                if outcome == "sent":
+                    log_activity(settings, f"E-Mail versandt · {SUBJECTS[row['kind']]}")
     except (Maintenance, BlockingIOError):
         pass
 

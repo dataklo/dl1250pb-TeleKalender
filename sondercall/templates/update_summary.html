@@ -1,0 +1,17 @@
+<div data-update-busy="{{ 'yes' if (job and not job.finished) or maintenance_enabled() else 'no' }}"
+     data-maintenance="{{ 'yes' if maintenance_enabled() else 'no' }}">
+  <p>Version {{ version }}<br><code>{{ commit }}</code></p>
+  {% if job %}<p><strong>{{ job.phase }}</strong> {{ job.detail }}</p>{% endif %}
+  {% if job and job.detail == 'Systemdateien geändert. Manuelle Installation erforderlich.' %}
+  <details open>
+    <summary>Systemupdate im Container installieren</summary>
+    <p>Als root in PuTTY ausführen.</p>
+    <pre>cd /root/sondercall-src &amp;&amp;
+git pull --ff-only origin main &amp;&amp;
+PIP_TIMEOUT=120 PIP_RETRIES=10 PIP_RESUME_RETRIES=10 \
+  bash deploy/install.sh</pre>
+  </details>
+  {% endif %}
+  {% if checked %}<p>Zuletzt geprüfter Commit<br><code>{{ checked.target }}</code><br>{{ checked.created }} UTC</p>{% endif %}
+  {% if last_install %}<p>Letzter Installationsversuch<br>{{ last_install.phase }} · {{ last_install.finished or last_install.created }} UTC</p>{% endif %}
+</div>

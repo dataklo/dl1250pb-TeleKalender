@@ -9,6 +9,7 @@ from pathlib import Path
 from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from .activity import recent, write as log_activity
 from .calendar_diagnostics import last_failure as last_calendar_failure
 from .notifications import email_address
 from .operator_settings import parse_preferences, store_preferences
@@ -91,7 +92,7 @@ def create_app(settings=None):
     @app.get("/health")
     def health():
         with db(settings.db) as connection:
-            for table in ("numbers", "admin", "jobs", "operator_settings", "telephone_bookings", "cancellation_attempts"):
+            for table in ("numbers", "admin", "jobs", "operator_settings", "telephone_bookings", "cancellation_attempts", "activity"):
                 connection.execute(f"SELECT * FROM {table} LIMIT 1").fetchone()
         return {"commit": commit}
 
@@ -132,16 +133,27 @@ def create_app(settings=None):
                 (query, query, query, status, status),
             ).fetchall()
             selected = connection.execute("SELECT * FROM numbers WHERE number=?", (edit,)).fetchone()
-            job = connection.execute("SELECT * FROM jobs ORDER BY id DESC LIMIT 1").fetchone()
-            checked = connection.execute(
-                "SELECT * FROM jobs WHERE target IS NOT NULL ORDER BY id DESC LIMIT 1"
-            ).fetchone()
-            last_install = connection.execute(
-                "SELECT * FROM jobs WHERE action='install' ORDER BY id DESC LIMIT 1"
-            ).fetchone()
+            update_view = update_state(connection)
         return render_template("index.html", rows=rows, selected=selected, q=query, status=status,
-                               job=job, checked=checked, last_install=last_install,
-                               commit=commit, version=version, updates=bool(settings.repository))
+                               **update_view)
+
+    def update_state(connection):
+        return dict(
+            job=connection.execute("SELECT * FROM jobs ORDER BY id DESC LIMIT 1").fetchone(),
+            checked=connection.execute("SELECT * FROM jobs WHERE target IS NOT NULL ORDER BY id DESC LIMIT 1").fetchone(),
+            last_install=connection.execute("SELECT * FROM jobs WHERE action='install' ORDER BY id DESC LIMIT 1").fetchone(),
+            commit=commit, version=version, updates=bool(settings.repository),
+        )
+
+    @app.get("/updates/live")
+    def live_update():
+        with db(settings.db) as connection:
+            view = update_state(connection)
+        return render_template("update_summary.html", **view), 200, {"X-Sondercall-Fragment": "update"}
+
+    @app.get("/status/live")
+    def live_activity():
+        return render_template("activity.html", activity=recent(current_settings())), 200, {"X-Sondercall-Fragment": "activity"}
 
     @app.get("/status")
     def status():
@@ -154,6 +166,7 @@ def create_app(settings=None):
                                piper_model=piper_installed(),
                                update_maintenance=update_maintenance(), error_maintenance=error_maintenance.exists(),
                                manual_maintenance=manual_maintenance.exists(),
+                               activity=recent(active), calendar_public=bool(active.calendar_public),
                                pending_alerts=sum(1 for _ in settings.state.glob("operation-*.mail")),
                                checked=session.get("status_check"), commit=commit, version=version)
 
@@ -185,11 +198,13 @@ def create_app(settings=None):
                 if action == "enable":
                     with lock(settings.state, "calls", blocking=False), lock(settings.state, "admin", blocking=False):
                         manual_maintenance.touch(exist_ok=True)
+                    log_activity(settings, "Wartungsmodus manuell aktiviert")
                     flash("Wartungsmodus aktiviert.")
                 else:
                     with lock(settings.state, "operations"):
                         error_maintenance.unlink(missing_ok=True)
                         manual_maintenance.unlink(missing_ok=True)
+                    log_activity(settings, "Wartungsmodus manuell beendet")
                     flash("Wartungsmodus beendet.")
         except BlockingIOError:
             flash("Es läuft noch ein Anruf oder ein Vorgang. Bitte versuche es danach erneut.")
@@ -309,13 +324,19 @@ def create_app(settings=None):
         action = request.form.get("action")
         if not settings.repository or action not in ("check", "install"):
             abort(400)
+        live = request.headers.get("X-Sondercall-Live") == "1"
         with admission(settings, "admin"), db(settings.db) as connection:
             try:
                 connection.execute("INSERT INTO jobs(action) VALUES(?)", (action,))
             except sqlite3.IntegrityError:
+                if live:
+                    return "", 409
                 flash("Es gibt bereits einen offenen Update-Auftrag.")
             else:
-                flash("Update-Auftrag gespeichert.")
+                if not live:
+                    flash("Update-Auftrag gespeichert.")
+        if live:
+            return "", 204
         return redirect(url_for("index"), code=303)
 
     return app

@@ -203,6 +203,7 @@ class CalDAVReliabilityTests(unittest.TestCase):
         first, last = re.search(r"Absagecode lautet ([0-9]{3}) ([0-9]{3})", mails["operator@example.test"]).groups()
         code = first + last
         self.assertNotIn("Absagecode lautet", mails[self.settings.calendar_mail])
+        self.assertIn("Kopie an die Kalenderadresse", mails[self.settings.calendar_mail])
         self.assertNotIn(b"Absagecode", next(iter(self.server.entries.values())))
         conversation(Phone("8", first, "#"), self.settings, NUMBER)
         conversation(Phone("8", first, last, "0"), self.settings, NUMBER)
@@ -271,6 +272,20 @@ class CalDAVReliabilityTests(unittest.TestCase):
         persisted = find_booking(self.settings, NUMBER, CS, code, datetime.now(timezone.utc))
         self.assertEqual(cancel(self.settings, NUMBER, CS, persisted), "cancelled")
         self.assertEqual(sum(method == "DELETE" for method, _, _ in self.server.requests), 1)
+
+    def test_started_and_finished_reservations_cannot_be_cancelled(self):
+        with db(self.settings.db) as connection:
+            connection.execute("UPDATE numbers SET email='operator@example.test' WHERE number=?", (NUMBER,))
+        self.assertEqual(book(self.settings, NUMBER, CS, self.start, self.end), "success")
+        with db(self.settings.db) as connection:
+            row = connection.execute("SELECT * FROM telephone_bookings").fetchone()
+        code = cancellation_code(self.settings, row["uid"], row["nonce"])
+        for when in (self.start, self.end + timedelta(seconds=1)):
+            with self.subTest(when=when):
+                self.assertIsNone(find_booking(self.settings, NUMBER, CS, code, when))
+                self.assertEqual(cancel(self.settings, NUMBER, CS, row, now=lambda: when), "unavailable")
+        self.assertFalse(any(method == "DELETE" for method, _, _ in self.server.requests))
+        self.assertEqual(len(self.server.entries), 1)
 
     def test_upgrade_sends_one_code_for_an_identifiable_legacy_booking(self):
         folder = self.settings.state / "schema-five"

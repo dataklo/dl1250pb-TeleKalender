@@ -99,6 +99,8 @@ Nach der Anmeldung **Status** öffnen. Die Übersicht zeigt Webzugang, Datenbank
 
 Bei SMTP-Fehlern unterscheidet die Verbindungsprüfung unter anderem DNS, Verbindungsaufbau, TLS-Zertifikat und Anmeldung. Nach einer Korrektur verarbeitet der Mail-Zeitgeber ausstehende Nachrichten zum nächsten geplanten Versuch.
 
+Das **Live-Protokoll** im Status zeigt die letzten 50 Ereignisse für Telefonbuchungen, Absagen, Mailversand, Wartung und Software-Updates. Die Seite aktualisiert das Protokoll und den Software-Update-Status automatisch. Das Protokoll speichert keine Rufnummern, E-Mail-Adressen, Absagecodes oder Zugangsdaten. Fehlt der direkte Nextcloud-Freigabelink in der Konfiguration, zeigt der Status den Weg zum passenden Einstellungsfeld.
+
 Unter **Status → Wartungsmodus aktivieren** pausieren Telefonbuchungen, Mailversand, Änderungen und Webupdates. Anrufende hören eine Wartungsansage. Beim Einschalten müssen laufende Anrufe und Vorgänge beendet sein. Anmeldung und Status bleiben erreichbar. Mit **Wartungsmodus beenden** setzt der Betrieb wieder ein.
 
 Ein Installationslauf schaltet den Wartungsmodus automatisch ein. Die reine Suche nach Updates läuft ohne Wartungsmodus. Nach einem erfolgreichen Update und geprüftem Dienst endet die automatische Update-Wartung. Bei einem fehlgeschlagenen Update oder einem technischen Fehler beim Kalenderzugriff oder SMTP-Versand bleibt die Anlage bis zur Freigabe unter **Status → Wartungsmodus beenden** in Wartung. Die Verbindungsprüfung steht bei einer Fehlerwartung zur Diagnose zur Verfügung. Belegte Zeiten und abgelehnte Rufnummern lösen keine Fehlerwartung aus.
@@ -155,7 +157,7 @@ Registrierung, eingehenden Kontext, Caller-ID, Sprache und DTMF einzeln testen. 
 
 ### Telefonablauf
 
-1. Von der hinterlegten Nummer anrufen. Die Begrüßung nennt das erkannte persönliche Rufzeichen. `9` startet eine neue Aktivierung, `8` führt zur Absage, `0` beendet den Anruf. Änderungen und Absagen per E-Mail gehen an qso@dl1250pb.de. DL1250PB erst nach der Bestätigung per E-Mail und nur im eingetragenen Zeitraum nutzen.
+1. Von der hinterlegten Nummer anrufen. Die Begrüßung nennt das erkannte persönliche Rufzeichen. `9` startet eine neue Aktivierung, `8` führt zur Absage, `0` beendet den Anruf. Ab Taste `9` kann immer nur ein Anrufer einen Termin eingeben. Weitere Buchungsanrufe hören eine Besetztansage. Änderungen und Absagen vor Beginn per E-Mail gehen an qso@dl1250pb.de. DL1250PB erst nach der Bestätigung per E-Mail und nur im eingetragenen Zeitraum nutzen.
 2. Startdatum `TTMMJJ`, Startzeit `HHMM`, Enddatum `TTMMJJ`, Endzeit `HHMM` wählen. `JJ` bedeutet `20JJ`. Bei vollständiger Ziffernzahl ist keine Raute nötig. Vergangene Zeitpunkte und doppelte oder fehlende Stunden beim Zeitwechsel werden abgelehnt. Mehrtägige Buchungen und Jahreswechsel sind möglich.
 3. Optional das Band zweistellig und die Betriebsart einstellig wählen. `#` überspringt die jeweilige Angabe. Nach einer Kombination fügt `1` eine weitere hinzu, `#` führt zur Zusammenfassung.
 
@@ -175,7 +177,7 @@ Die Kollisionsprüfung und das Schreiben erfolgen unter einer prozesssicheren Sp
 
 ### Telefonische Absage
 
-Von der Rufnummer anrufen, mit der der Termin gebucht wurde. `8` wählen und die ersten drei Ziffern des Absagecodes eingeben. Nach der Ansage die letzten drei Ziffern eingeben. `#` bricht die Codeeingabe ab. Nach der Terminansage sagt `1` verbindlich ab. `0` lässt den Termin bestehen. Nach fünf falschen Codes innerhalb von 15 Minuten muss die Rufnummer bis zum Ablauf der Frist warten. Für Buchungen ohne zuordenbaren Code, bereits begonnene Termine und Änderungen bleibt qso@dl1250pb.de der Kontakt.
+Von der Rufnummer anrufen, mit der der Termin gebucht wurde. `8` wählen und die ersten drei Ziffern des Absagecodes eingeben. Nach der Ansage die letzten drei Ziffern eingeben. `#` bricht die Codeeingabe ab. Nach der Terminansage sagt `1` verbindlich ab. `0` lässt den Termin bestehen. Nach fünf falschen Codes innerhalb von 15 Minuten muss die Rufnummer bis zum Ablauf der Frist warten. Für Änderungen und Absagen ohne zuordenbaren Code ist vor Beginn qso@dl1250pb.de zuständig. Ab dem Startzeitpunkt bleiben Buchungen im Telefonkalender bestehen.
 
 Bei einer bestätigten Absage prüft der Dienst die Termineigenschaften und löscht den unveränderten Termin mit einer CalDAV-Vorbedingung. Erst wenn der Kalender das Löschen bestätigt, wird der Zeitraum am Telefon als frei gemeldet. Ausstehende Mails zum Termin werden verworfen. Das Nextcloud-Dienstkonto benötigt dafür Löschrechte auf dem Kalender.
 

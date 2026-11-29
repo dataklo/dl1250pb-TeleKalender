@@ -12,11 +12,11 @@ from unittest.mock import Mock
 from icalendar import Calendar, Event
 from lxml import etree
 
-from sondercall.agi import AGI, DENIED, MAINTENANCE, Hangup, conversation
+from sondercall.agi import AGI, BOOKING_BUSY, DENIED, MAINTENANCE, Hangup, conversation
 from sondercall.booking import CalDAVStore, CalendarError, book, events, overlaps, parse_date, parse_time
 from sondercall.notifications import enqueue, process
 from sondercall.settings import Settings
-from sondercall.storage import active, db, migrate, normalize
+from sondercall.storage import active, db, lock, migrate, normalize
 
 UTC = timezone.utc
 NOW = datetime(2028, 12, 1, tzinfo=UTC)
@@ -301,6 +301,17 @@ class CoreTests(unittest.TestCase):
         blocked = Phone([])
         conversation(blocked, self.settings, NUMBERS[0], now=lambda: NOW)
         self.assertEqual(blocked.spoken, [MAINTENANCE])
+
+    def test_another_call_cannot_start_a_booking_while_one_is_in_progress(self):
+        blocked = Phone(["9"])
+        reserve = Mock(return_value="success")
+        with lock(self.settings.state, "booking-session"):
+            conversation(blocked, self.settings, NUMBERS[0], reserve=reserve, now=lambda: NOW)
+        self.assertEqual(blocked.spoken[-1], BOOKING_BUSY)
+        reserve.assert_not_called()
+        next_phone = Phone(["9", "041228", "1400", "051228", "1600", "#", "#", "1"])
+        conversation(next_phone, self.settings, NUMBERS[0], reserve=reserve, now=lambda: NOW)
+        reserve.assert_called_once()
 
     def test_agi_protocol_distinguishes_hash_and_timeout(self):
         source = io.StringIO("agi_callerid: +12025550110\n\n200 result=\n200 result= (timeout)\n"

@@ -1,0 +1,7 @@
+<div data-maintenance="{{ 'yes' if maintenance_enabled() else 'no' }}">
+{% if activity %}
+<ol class="activity-log">
+  {% for at, event in activity %}<li><time>{{ at }}</time><span>{{ event }}</span></li>{% endfor %}
+</ol>
+{% else %}<p>Bisher sind keine Ereignisse vorhanden.</p>{% endif %}
+</div>

@@ -43,6 +43,9 @@
         </dd></div>
       {% endfor %}
       </dl>
+      {% if not calendar_public %}
+      <p>Für den direkten Nextcloud-Kalender in Bestätigungen und Erinnerungen den <a href="{{ url_for('settings_page', _anchor='calendar_public') }}">Nextcloud-Freigabelink</a> speichern.</p>
+      {% endif %}
       {% if checked %}<p><small>Zuletzt in dieser Sitzung geprüft: {{ checked.at }}</small></p>{% endif %}
       {% if calendar_failure %}
       <p><strong>Letzter technischer Buchungsfehler</strong><br>
@@ -67,4 +70,11 @@
     </section>
   </aside>
 </div>
+<section aria-labelledby="activity-heading">
+  <h2 id="activity-heading">Live-Protokoll</h2>
+  <div data-live-url="{{ url_for('live_activity') }}" data-fragment="activity">
+    {% include 'activity.html' %}
+  </div>
+</section>
+<script src="{{ url_for('static', filename='live.js') }}" defer></script>
 {% endblock %}

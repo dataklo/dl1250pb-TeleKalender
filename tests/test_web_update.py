@@ -170,6 +170,26 @@ class WebTests(unittest.TestCase):
         self.assertIn("Manuell installiert", page)
         self.assertNotIn("Update fehlgeschlagen", page)
 
+    def test_live_update_submission_and_activity_fragments(self):
+        for path in ("/updates/live", "/status/live"):
+            self.assertEqual(self.client.get(path).status_code, 302)
+        csrf = self.login()
+        headers = {"X-Sondercall-Live": "1"}
+        response = self.client.post("/update", data={"csrf": csrf, "action": "install"}, headers=headers)
+        self.assertEqual(response.status_code, 204)
+        response = self.client.get("/updates/live")
+        self.assertEqual(response.headers["X-Sondercall-Fragment"], "update")
+        self.assertIn(b' data-update-busy="yes"', response.data)
+        self.assertIn(b"Warteschlange", response.data)
+        with db(self.settings.db) as connection:
+            connection.execute("UPDATE jobs SET phase='Erfolgreich',finished=CURRENT_TIMESTAMP")
+        self.assertIn(b'data-update-busy="no"', self.client.get("/updates/live").data)
+        ledger = self.client.get("/status/live")
+        self.assertEqual(ledger.headers["X-Sondercall-Fragment"], "activity")
+        self.assertIn("Software-Update · Warteschlange", ledger.get_data(as_text=True))
+        self.assertIn("Software-Update · Erfolgreich", ledger.get_data(as_text=True))
+        self.assertIn(b"Nextcloud-Freigabelink", self.client.get("/status").data)
+
 
 class LocalWorker(Worker):
     def install_dependencies(self, release):

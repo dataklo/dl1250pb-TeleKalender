@@ -3,20 +3,23 @@ import re
 import signal
 import sys
 import tempfile
+from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
 
+from .activity import write as log_activity
 from .booking import UTC, book, parse_date, parse_time
 from .cancellation import CODE_BLOCK, cancel, find_booking
 from .operations import report
 from .settings import Settings
-from .storage import Maintenance, active, admission, normalize
+from .storage import Maintenance, active, admission, lock, normalize
 from .voice import PromptVoice
 
 SPOKEN_QSO = "Q S O ät D L eins zwei fünf null P B Punkt D E"
 DENIED = ("Diese Rufnummer ist für die Reservierung nicht freigegeben. "
           f"Bitte wende dich per E-Mail an {SPOKEN_QSO}.")
 MAINTENANCE = "Die Reservierung ist gerade wegen Wartungsarbeiten nicht verfügbar. Bitte rufe später erneut an."
+BOOKING_BUSY = "Gerade gibt jemand eine Reservierung ein. Bitte rufe in ein paar Minuten erneut an."
 MONTHS = "Januar Februar März April Mai Juni Juli August September Oktober November Dezember".split()
 ALPHABET = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ", (
     "Alfa Bravo Charlie Delta Echo Foxtrott Golf Hotel India Juliett Kilo Lima Mike November "
@@ -157,7 +160,7 @@ def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now
         return value
 
     try:
-        with admission(settings, "calls"):
+        with admission(settings, "calls"), ExitStack() as call_locks:
             if release is not None and release != (settings.root / "current/COMMIT").read_text().strip():
                 raise Maintenance
             try:
@@ -171,7 +174,7 @@ def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now
             address = spoken_email(settings.contact or "qso@dl1250pb.de")
             intro = (f"Hallo {spell(call)}. Zum Eintragen neuer Aktivierungen unter deinem Rufzeichen "
                      f"drücke bitte die neun. Zum Absagen mit deinem Absagecode drücke die acht. "
-                     f"Für Änderungen oder Absagen per E-Mail schreibe an {address}. "
+                     f"Für Änderungen oder Absagen vor Beginn schreibe per E-Mail an {address}. "
                      f"Du darfst {spell(settings.special)} erst nutzen, wenn deine Bestätigung per E-Mail eingetroffen ist, "
                      "und nur während des in den Kalendern eingetragenen Zeitraums.")
             choice = field(intro, 1, entry_choice)
@@ -203,11 +206,21 @@ def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now
                     result = cancel(settings, number, call, booking, now=now)
                     if result == "technical":
                         report(settings.state, "calendar_error")
+                        log_activity(settings, "Telefonische Absage fehlgeschlagen")
                     if result == "cancelled":
+                        log_activity(settings, "Reservierung telefonisch abgesagt")
                         phone.say("Dein Termin wurde abgesagt. Der Zeitraum ist wieder frei.")
                     else:
                         phone.say(f"Die Absage konnte nicht bestätigt werden. Bitte sende eine E-Mail an {address}.")
                 return
+            try:
+                call_locks.enter_context(lock(settings.state, "booking-session", blocking=False))
+            except BlockingIOError:
+                log_activity(settings, "Weitere Buchung abgewiesen · Buchungstelefon belegt")
+                phone.say(BOOKING_BUSY)
+                return
+            log_activity(settings, "Telefonische Reservierung begonnen")
+            call_locks.callback(log_activity, settings, "Telefonische Eingabe beendet")
             phone.say(f"Wann möchtest du {spell(settings.special)} nutzen?")
             while True:
                 first = field("Bitte gib das Startdatum sechsstellig ein: Tag, Monat, Jahr.", 6,
@@ -244,6 +257,13 @@ def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now
                 result = reserve(settings, number, call, start, end, details=tuple(details))
                 if result == "technical":
                     report(settings.state, "calendar_error")
+                log_activity(settings, {
+                    "success": "Reservierung bestätigt",
+                    "collision": "Reservierung abgewiesen · Zeitraum belegt",
+                    "technical": "Reservierung fehlgeschlagen",
+                    "invalid": "Reservierung abgewiesen · Zeitraum ungültig",
+                    "denied": "Reservierung abgewiesen · Freigabe fehlt",
+                }[result])
                 phone.say({
                     "success": ("Deine Reservierung wurde erfolgreich eingetragen. "
                                 f"Du darfst {spell(settings.special)} erst nach Eingang der Bestätigung per E-Mail "

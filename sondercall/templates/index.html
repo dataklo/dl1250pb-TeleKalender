@@ -23,24 +23,17 @@
 <label>Interne Notiz <textarea name="note" maxlength="500">{{ selected.note if selected else '' }}</textarea></label>
 <label class="check"><input type="checkbox" name="active" value="1" {% if not selected or selected.active %}checked{% endif %}> Freigegeben</label>
 <button name="operation" value="save">Speichern</button> {% if selected %}<a href="{{ url_for('index') }}">Abbrechen</a>{% endif %}</form></section>
-<section><h2>Software-Updates</h2><p>Version {{ version }}<br><code>{{ commit }}</code></p>
+<section data-update-panel>
+<h2>Software-Updates</h2>
+<div data-live-url="{{ url_for('live_update') }}" data-fragment="update" aria-live="polite">
+  {% include 'update_summary.html' %}
+</div>
 {% if updates %}
-{% if job %}<p role="status"><strong>{{ job.phase }}</strong> {{ job.detail }}</p>{% if not job.finished %}<p><a href="{{ url_for('index') }}">Status neu laden</a></p>{% endif %}{% endif %}
-{% if job and job.detail == 'Systemdateien geändert. Manuelle Installation erforderlich.' %}
-<details open>
-<summary>Systemupdate im Container installieren</summary>
-<p>Als root in PuTTY ausführen und danach diese Seite neu laden.</p>
-<pre>cd /root/sondercall-src &amp;&amp;
-git pull --ff-only origin main &amp;&amp;
-PIP_TIMEOUT=120 PIP_RETRIES=10 PIP_RESUME_RETRIES=10 \
-  bash deploy/install.sh</pre>
-</details>
-{% endif %}
-{% if checked %}<p>Zuletzt geprüfter Commit<br><code>{{ checked.target }}</code><br>{{ checked.created }} UTC</p>{% endif %}
-{% if last_install %}<p>Letzter Installationsversuch<br>{{ last_install.phase }} · {{ last_install.finished or last_install.created }} UTC</p>{% endif %}
-<form method="post" action="{{ url_for('update') }}"><input type="hidden" name="csrf" value="{{ csrf() }}">
-<button class="quiet" name="action" value="check" {% if job and not job.finished %}disabled{% endif %}>Auf Updates prüfen</button>
-<button name="action" value="install" {% if job and not job.finished %}disabled{% endif %}>Update installieren</button></form>
+<form method="post" action="{{ url_for('update') }}" data-update-form><input type="hidden" name="csrf" value="{{ csrf() }}">
+<button class="quiet" name="action" value="check" {% if (job and not job.finished) or maintenance_enabled() %}disabled{% endif %}>Auf Updates prüfen</button>
+<button name="action" value="install" {% if (job and not job.finished) or maintenance_enabled() %}disabled{% endif %}>Update installieren</button></form>
+<p data-update-feedback role="status" hidden></p>
+<noscript><p><a href="{{ url_for('index') }}">Update-Status neu laden</a></p></noscript>
 {% else %}<p>Für Updates in <code>/etc/sondercall/config.toml</code> die GitHub-Quelle und den Branch konfigurieren und die Dienste neu laden.</p>{% endif %}
 </section></aside>
-</div>{% endblock %}
+</div><script src="{{ url_for('static', filename='live.js') }}" defer></script>{% endblock %}
