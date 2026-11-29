@@ -3,7 +3,8 @@ from datetime import datetime, timezone
 
 from .storage import active, db, lock
 
-CODE_LENGTH = 8
+CODE_LENGTH = 6
+CODE_BLOCK = 3
 ATTEMPT_WINDOW = 15 * 60
 MAX_ATTEMPTS = 5
 
@@ -31,7 +32,7 @@ def find_booking(settings, number, call, code, now):
 
 
 def cancel(settings, number, call, booking, *, now=None, store_factory=None):
-    from .booking import BOOKING_PROPERTY, CalDAVStore, bounds, events
+    from .booking import CalDAVStore, bounds, events, telephone_entry
 
     now = now or (lambda: datetime.now(timezone.utc))
     store_factory = store_factory or CalDAVStore
@@ -56,7 +57,7 @@ def cancel(settings, number, call, booking, *, now=None, store_factory=None):
                     return "unavailable"
                 event = entries[0]
                 if (str(event.get("UID")) != uid or str(event.get("SUMMARY")) != call
-                        or event.get(BOOKING_PROPERTY) != "1" or event.get("STATUS") != "CONFIRMED"
+                        or not telephone_entry(event) or event.get("STATUS") != "CONFIRMED"
                         or any(key in event for key in ("RRULE", "RDATE", "RECURRENCE-ID"))
                         or bounds(event, settings.tz) != (start, end) or start <= now()):
                     return "unavailable"
@@ -71,4 +72,14 @@ def cancel(settings, number, call, booking, *, now=None, store_factory=None):
             return "technical"
         connection.execute("UPDATE telephone_bookings SET cancelled=1, delete_calendar='', delete_url='' WHERE uid=?", (uid,))
         connection.execute("UPDATE notifications SET state='discarded' WHERE uid=? AND state='pending'", (uid,))
+        # A new booking of the same slot may reuse the calendar UID. Its earlier
+        # cancellation emails belong to this specific booking generation.
+        mail_uid = f"{uid}:{current['nonce']}"
+        recipients = {address for address in (current["recipient"], settings.calendar_mail) if address}
+        connection.executemany(
+            """INSERT OR IGNORE INTO notifications(uid,kind,recipient,starts,ends,title,due)
+               VALUES(?,'cancellation',?,?,?,?,?)""",
+            [(mail_uid, recipient, current["starts"], current["ends"], call, int(now().timestamp()))
+             for recipient in recipients],
+        )
         return "cancelled"

@@ -327,6 +327,11 @@ def format_details(details):
     return "\n".join(lines)
 
 
+def telephone_entry(event):
+    return (event.get(BOOKING_PROPERTY) == "1" or
+            str(event.get("DESCRIPTION", "")).splitlines()[-1:] == [LEGACY_BOOKING_MARKER])
+
+
 def book(settings, number, call, start, end, store_factory=CalDAVStore, now=None, *, details=()):
     now = now or (lambda: datetime.now(UTC))
     title = call
@@ -339,10 +344,8 @@ def book(settings, number, call, start, end, store_factory=CalDAVStore, now=None
         if len(components) != 1:
             raise CalendarError("readback")
         event = components[0]
-        owned = (event.get(BOOKING_PROPERTY) == "1" or
-                 str(event.get("DESCRIPTION", "")).splitlines()[-1:] == [LEGACY_BOOKING_MARKER])
         if (str(event["UID"]) == uid and str(event.get("SUMMARY")) == title
-                and owned
+                and telephone_entry(event)
                 and event.get("STATUS") == "CONFIRMED"
                 and not any(key in event for key in ("RRULE", "RDATE", "RECURRENCE-ID"))
                 and bounds(event, settings.tz) == (start, end)):

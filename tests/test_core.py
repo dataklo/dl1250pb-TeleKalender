@@ -1,5 +1,6 @@
 import io
 import multiprocessing
+import re
 import sqlite3
 import tempfile
 import unittest
@@ -393,10 +394,14 @@ class CoreTests(unittest.TestCase):
         self.assertEqual([mail["To"] for mail in mails[-2:]], ["first@example.test"] * 2)
         self.assertEqual([mail["Subject"] for mail in mails[-2:]],
                          ["Erinnerung (7 Tage): DL1ABC", "Erinnerung (24 Stunden): DL1ABC"])
+        participant = [mail for mail in mails if mail["To"] == "first@example.test"]
+        codes = [re.search(r"Absagecode lautet ([0-9]{3} [0-9]{3})", mail.get_content())[1] for mail in participant]
+        self.assertEqual(len(set(codes)), 1)
         for mail in mails:
             self.assertEqual(mail["Reply-To"], "qso@dl1250pb.de")
             self.assertIn("qso@dl1250pb.de ab", mail.get_content())
             self.assertIn("DL1250PB", mail.get_content())
+            self.assertIn("in den Kalendern eingetragenen Zeitraums", mail.get_content())
             self.assertIn("10m SSB\n10m FT8\n", mail.get_content())
             self.assertIn(self.settings.calendar_web, mail.get_content())
             self.assertIn(self.settings.calendar_public, mail.get_content())

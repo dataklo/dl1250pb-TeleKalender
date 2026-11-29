@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .booking import UTC, book, parse_date, parse_time
-from .cancellation import CODE_LENGTH, cancel, find_booking
+from .cancellation import CODE_BLOCK, cancel, find_booking
 from .operations import report
 from .settings import Settings
 from .storage import Maintenance, active, admission, normalize
@@ -172,24 +172,26 @@ def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now
             intro = (f"Hallo {spell(call)}. Zum Eintragen neuer Aktivierungen unter deinem Rufzeichen "
                      f"drücke bitte die neun. Zum Absagen mit deinem Absagecode drücke die acht. "
                      f"Für Änderungen oder Absagen per E-Mail schreibe an {address}. "
-                     f"Du darfst {spell(settings.special)} erst nutzen, wenn deine Bestätigung per E-Mail eingetroffen ist.")
+                     f"Du darfst {spell(settings.special)} erst nutzen, wenn deine Bestätigung per E-Mail eingetroffen ist, "
+                     "und nur während des in den Kalendern eingetragenen Zeitraums.")
             choice = field(intro, 1, entry_choice)
             if choice == "0":
                 return
             if choice == "8":
-                def lookup(code):
-                    if code == "#":
-                        return None
-                    if not code.isascii() or not code.isdecimal():
-                        raise ValueError("Der Absagecode besteht aus acht Ziffern.")
-                    booking = find_booking(settings, number, call, code, now())
-                    if booking is None:
-                        raise ValueError(f"Mit diesem Code ist keine Absage möglich. Bei Bedarf sende eine E-Mail an {address}.")
-                    return booking
-
-                booking = field("Gib den achtstelligen Absagecode aus der Bestätigungsmail ein. Raute bricht ab.",
-                                CODE_LENGTH, lookup, skip=True)
-                if booking is None:
+                for _ in range(settings.attempts):
+                    first = field("Gib die ersten drei Ziffern deines Absagecodes ein. Raute bricht ab.",
+                                  CODE_BLOCK, code_block, skip=True)
+                    if first == "#":
+                        return
+                    last = field("Gib jetzt die letzten drei Ziffern ein. Raute bricht ab.",
+                                 CODE_BLOCK, code_block, skip=True)
+                    if last == "#":
+                        return
+                    booking = find_booking(settings, number, call, first + last, now())
+                    if booking is not None:
+                        break
+                    phone.say(f"Mit diesem Code ist keine Absage möglich. Bei Bedarf sende eine E-Mail an {address}.")
+                else:
                     return
                 start = datetime.fromtimestamp(booking["starts"], UTC)
                 end = datetime.fromtimestamp(booking["ends"], UTC)
@@ -244,7 +246,8 @@ def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now
                     report(settings.state, "calendar_error")
                 phone.say({
                     "success": ("Deine Reservierung wurde erfolgreich eingetragen. "
-                                f"Du darfst {spell(settings.special)} erst nutzen, wenn deine Bestätigung per E-Mail eingetroffen ist."),
+                                f"Du darfst {spell(settings.special)} erst nach Eingang der Bestätigung per E-Mail "
+                                "und nur während des in den Kalendern eingetragenen Zeitraums nutzen."),
                     "collision": "Dieser Zeitraum überschneidet sich mit einer vorhandenen Reservierung." + contact_help(settings),
                     "technical": "Die Reservierung konnte nicht bestätigt werden." + contact_help(settings),
                     "invalid": "Der Beginn liegt inzwischen in der Vergangenheit. Bitte rufe für eine neue Eingabe erneut an.",
@@ -272,6 +275,12 @@ def cancellation_confirmation(digit):
     if digit not in ("0", "1"):
         raise ValueError("Bitte drücke eins zum Absagen oder null zum Abbrechen.")
     return digit
+
+
+def code_block(digits):
+    if digits != "#" and (not digits.isascii() or not digits.isdecimal()):
+        raise ValueError("Bitte gib drei Ziffern ein oder drücke Raute.")
+    return digits
 
 
 def additional(digit):

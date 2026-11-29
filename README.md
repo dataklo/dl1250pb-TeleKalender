@@ -2,7 +2,7 @@
 
 Berechtigte Funkamateure reservieren DL1250PB per Telefon. Asterisk führt auf Deutsch durch die DTMF-Eingabe. Nextcloud speichert die verbindlichen Buchungen. Die interne Webverwaltung pflegt Rufnummern, Rufzeichen, E-Mail-Adressen und Software-Updates.
 
-**Für Anrufende:** Von einer freigegebenen Rufnummer anrufen, mit `9` eine Aktivierung beginnen und den Zeitraum am Ende mit `1` bestätigen. DL1250PB darf erst nach Eingang der Bestätigung per E-Mail genutzt werden. Wer vor Beginn absagen möchte, drückt von der Buchungsnummer aus `8` und gibt den Absagecode aus der Bestätigungsmail ein. Für Freigaben, Änderungen und Absagen per E-Mail ist [qso@dl1250pb.de](mailto:qso@dl1250pb.de) zuständig. [Öffentlicher Kalender](https://dl1250pb.de/#kalender)
+**Für Anrufende:** Von einer freigegebenen Rufnummer anrufen, mit `9` eine Aktivierung beginnen und den Zeitraum am Ende mit `1` bestätigen. DL1250PB erst nach Eingang der Bestätigung per E-Mail und nur innerhalb des in den Kalendern eingetragenen Zeitraums nutzen. Wer vor Beginn absagen möchte, drückt von der Buchungsnummer aus `8` und gibt den Absagecode aus der Bestätigung oder Erinnerung ein. Für Freigaben, Änderungen und Absagen per E-Mail ist [qso@dl1250pb.de](mailto:qso@dl1250pb.de) zuständig. [Öffentlicher Kalender](https://dl1250pb.de/#kalender)
 
 **Für die Einrichtung:** [Installation per PuTTY](#installation-per-putty) · [Einstellungen im Web](#einstellungen-im-web) · [sipgate und Testanruf](#sip-und-testanruf) · [Software aktualisieren](#aktualisieren)
 
@@ -122,7 +122,7 @@ Die Angaben unter **Einstellungen** in den Abschnitten **Nextcloud**, **SMTP** u
 
 Für Nextcloud und SMTP gilt TLS-Zertifikatsprüfung. Bei einer internen CA diese unter /usr/local/share/ca-certificates/ hinterlegen und `update-ca-certificates` ausführen. Ein öffentlicher ICS-Link eignet sich für Lesezugriff. Telefon, E-Mail-Adressen und Notizen bleiben aus dem Kalender heraus.
 
-Bestätigungen gehen einzeln an die Kalenderadresse und an die hinterlegte Teilnehmeradresse. Die Teilnehmerbestätigung für eine neue Buchung enthält den persönlichen achtstelligen Absagecode. Hat die Buchung mehr als sieben Tage Vorlauf, erhält der Teilnehmer sieben Tage vor Beginn eine Erinnerung. Bei mehr als 24 Stunden Vorlauf erhält er außerdem eine Erinnerung 24 Stunden vor Beginn. Antworten auf Bestätigungen und Erinnerungen gehen an qso@dl1250pb.de. Für vorhandene Buchungen mit geplanter 24-Stunden-Erinnerung ergänzt das Update die Sieben-Tage-Erinnerung, wenn deren Versandzeit noch bevorsteht.
+Bestätigungen für Buchungen und telefonische Absagen gehen einzeln an die Kalenderadresse und an die hinterlegte Teilnehmeradresse. Buchungsbestätigung und Erinnerungen an den Teilnehmer enthalten denselben sechsstelligen Absagecode in zwei Dreierblöcken. Hat die Buchung mehr als sieben Tage Vorlauf, erhält der Teilnehmer sieben Tage vor Beginn eine Erinnerung. Bei mehr als 24 Stunden Vorlauf erhält er außerdem eine Erinnerung 24 Stunden vor Beginn. Antworten auf Bestätigungen und Erinnerungen gehen an qso@dl1250pb.de. Das Update ergänzt Absagecodes für bestehende zukünftige Buchungen, wenn die frühere Teilnehmeradresse genau einer freigegebenen Rufnummer mit diesem Rufzeichen zugeordnet ist. Für bereits bestätigte Buchungen geht der sechsstellige Code einmalig an den Teilnehmer.
 
 Die persistente Warteschlange wird etwa jede Minute verarbeitet. Vor dem Versand wird der bestätigte Termin anhand seiner UID in Nextcloud geprüft. Vorübergehende SMTP- und Kalenderfehler werden nach fünf Minuten erneut versucht. Eine ausstehende Sieben-Tage-Erinnerung verfällt zum Zeitpunkt der 24-Stunden-Erinnerung. Die 24-Stunden-Erinnerung verfällt zum Beginn, die Bestätigung zum Ende des Termins. Verlegte oder abgesagte Termine können die Zustellung einer geplanten Erinnerung verhindern. SMTP-Annahme bestätigt keine Zustellung ins Postfach. Bei einem Absturz zwischen SMTP-Annahme und lokalem Statuswechsel kann eine Nachricht erneut eintreffen.
 
@@ -155,7 +155,7 @@ Registrierung, eingehenden Kontext, Caller-ID, Sprache und DTMF einzeln testen. 
 
 ### Telefonablauf
 
-1. Von der hinterlegten Nummer anrufen. Die Begrüßung nennt das erkannte persönliche Rufzeichen. `9` startet eine neue Aktivierung, `0` beendet den Anruf. Änderungen und Löschungen per E-Mail an qso@dl1250pb.de. DL1250PB darf erst genutzt werden, wenn die Bestätigung per E-Mail eingetroffen ist.
+1. Von der hinterlegten Nummer anrufen. Die Begrüßung nennt das erkannte persönliche Rufzeichen. `9` startet eine neue Aktivierung, `8` führt zur Absage, `0` beendet den Anruf. Änderungen und Absagen per E-Mail gehen an qso@dl1250pb.de. DL1250PB erst nach der Bestätigung per E-Mail und nur im eingetragenen Zeitraum nutzen.
 2. Startdatum `TTMMJJ`, Startzeit `HHMM`, Enddatum `TTMMJJ`, Endzeit `HHMM` wählen. `JJ` bedeutet `20JJ`. Bei vollständiger Ziffernzahl ist keine Raute nötig. Vergangene Zeitpunkte und doppelte oder fehlende Stunden beim Zeitwechsel werden abgelehnt. Mehrtägige Buchungen und Jahreswechsel sind möglich.
 3. Optional das Band zweistellig und die Betriebsart einstellig wählen. `#` überspringt die jeweilige Angabe. Nach einer Kombination fügt `1` eine weitere hinzu, `#` führt zur Zusammenfassung.
 
@@ -175,7 +175,7 @@ Die Kollisionsprüfung und das Schreiben erfolgen unter einer prozesssicheren Sp
 
 ### Telefonische Absage
 
-Von der Rufnummer anrufen, mit der der Termin gebucht wurde. `8` wählen, den achtstelligen Code aus der Bestätigungsmail eingeben und sich Beginn und Ende vorlesen lassen. `1` sagt den Termin verbindlich ab, `0` bricht ab. Nach fünf falschen Codes innerhalb von 15 Minuten muss die Rufnummer bis zum Ablauf der Frist warten. Für frühere Buchungen ohne Absagecode, bereits begonnene Termine und Änderungen bleibt qso@dl1250pb.de der Kontakt.
+Von der Rufnummer anrufen, mit der der Termin gebucht wurde. `8` wählen und die ersten drei Ziffern des Absagecodes eingeben. Nach der Ansage die letzten drei Ziffern eingeben. `#` bricht die Codeeingabe ab. Nach der Terminansage sagt `1` verbindlich ab. `0` lässt den Termin bestehen. Nach fünf falschen Codes innerhalb von 15 Minuten muss die Rufnummer bis zum Ablauf der Frist warten. Für Buchungen ohne zuordenbaren Code, bereits begonnene Termine und Änderungen bleibt qso@dl1250pb.de der Kontakt.
 
 Bei einer bestätigten Absage prüft der Dienst die Termineigenschaften und löscht den unveränderten Termin mit einer CalDAV-Vorbedingung. Erst wenn der Kalender das Löschen bestätigt, wird der Zeitraum am Telefon als frei gemeldet. Ausstehende Mails zum Termin werden verworfen. Das Nextcloud-Dienstkonto benötigt dafür Löschrechte auf dem Kalender.
 

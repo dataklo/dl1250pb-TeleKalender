@@ -200,13 +200,17 @@ class CalDAVReliabilityTests(unittest.TestCase):
         self.assertEqual(book(self.settings, NUMBER, CS, self.start, self.end), "success")
         mails = {}
         process(self.settings, sender=lambda _, address, message: mails.update({address: message.get_content()}))
-        code = re.search(r"Absagecode lautet ([0-9]{8})", mails["operator@example.test"])[1]
-        self.assertNotIn(code, mails[self.settings.calendar_mail])
-        self.assertNotIn(code.encode(), next(iter(self.server.entries.values())))
-        conversation(Phone("8", code, "0"), self.settings, NUMBER)
+        first, last = re.search(r"Absagecode lautet ([0-9]{3}) ([0-9]{3})", mails["operator@example.test"]).groups()
+        code = first + last
+        self.assertNotIn("Absagecode lautet", mails[self.settings.calendar_mail])
+        self.assertNotIn(b"Absagecode", next(iter(self.server.entries.values())))
+        conversation(Phone("8", first, "#"), self.settings, NUMBER)
+        conversation(Phone("8", first, last, "0"), self.settings, NUMBER)
         self.assertEqual(len(self.server.entries), 1)
-        phone = Phone("8", code, "1")
+        phone = Phone("8", first, last, "1")
         conversation(phone, self.settings, NUMBER)
+        self.assertIn("ersten drei Ziffern", " ".join(phone.spoken))
+        self.assertIn("letzten drei Ziffern", " ".join(phone.spoken))
         self.assertIn("Zum verbindlichen Absagen", " ".join(phone.spoken))
         self.assertIn("Dein Termin wurde abgesagt.", phone.spoken[-1])
         self.assertFalse(self.server.entries)
@@ -219,7 +223,12 @@ class CalDAVReliabilityTests(unittest.TestCase):
         self.assertEqual(book(self.settings, NUMBER, CS, self.start, self.end), "success")
         with db(self.settings.db) as connection:
             self.assertNotEqual(connection.execute("SELECT nonce FROM telephone_bookings").fetchone()[0], old_nonce)
-            self.assertEqual(connection.execute("SELECT count(*) FROM notifications WHERE state='pending'").fetchone()[0], 3)
+            self.assertEqual(connection.execute("SELECT count(*) FROM notifications WHERE state='pending'").fetchone()[0], 5)
+        sent = []
+        process(self.settings, sender=lambda _, address, message: sent.append((address, message)))
+        cancelled = [(address, message) for address, message in sent if message["Subject"].startswith("Absage bestätigt")]
+        self.assertEqual({address for address, _ in cancelled}, {"operator@example.test", self.settings.calendar_mail})
+        self.assertTrue(all("wurde abgesagt" in message.get_content() for _, message in cancelled))
 
     def test_cancellation_respects_identity_attempt_limit_and_calendar_precondition(self):
         with db(self.settings.db) as connection:
@@ -230,7 +239,7 @@ class CalDAVReliabilityTests(unittest.TestCase):
         code = cancellation_code(self.settings, row["uid"], row["nonce"])
         now = datetime.now(timezone.utc)
         self.assertIsNone(find_booking(self.settings, "+12025550111", CS, code, now))
-        wrong = "00000000" if code != "00000000" else "11111111"
+        wrong = "000000" if code != "000000" else "111111"
         for _ in range(5):
             self.assertIsNone(find_booking(self.settings, NUMBER, CS, wrong, now))
         self.assertIsNone(find_booking(self.settings, NUMBER, CS, code, now))
@@ -262,6 +271,43 @@ class CalDAVReliabilityTests(unittest.TestCase):
         persisted = find_booking(self.settings, NUMBER, CS, code, datetime.now(timezone.utc))
         self.assertEqual(cancel(self.settings, NUMBER, CS, persisted), "cancelled")
         self.assertEqual(sum(method == "DELETE" for method, _, _ in self.server.requests), 1)
+
+    def test_upgrade_sends_one_code_for_an_identifiable_legacy_booking(self):
+        folder = self.settings.state / "schema-five"
+        folder.mkdir()
+        migrations = Path(__file__).resolve().parents[1] / "sondercall" / "migrations"
+        for number in range(1, 6):
+            name = f"{number:03}.sql"
+            (folder / name).write_bytes((migrations / name).read_bytes())
+        self.settings.state = folder
+        self.settings.smtp_host = "smtp.example.test"
+        self.settings.smtp_from = "from@example.test"
+        migrate(self.settings.db, folder)
+        known, ambiguous = "known@example.test", "ambiguous@example.test"
+        with db(self.settings.db) as connection:
+            connection.executemany("INSERT INTO numbers(number,call,email,active,note) VALUES(?,?,?,1,'')", [
+                (NUMBER, CS, known), ("+12025550111", "DL2ABC", ambiguous),
+                ("+12025550112", "DL2ABC", ambiguous),
+            ])
+        self.assertEqual(book(self.settings, NUMBER, CS, self.start, self.end), "success")
+        self.assertEqual(book(self.settings, "+12025550111", "DL2ABC", self.end, self.end + timedelta(hours=1)), "success")
+        path = next(path for path, value in self.server.entries.items() if b"SUMMARY:DL1ABC" in value)
+        self.server.entries[path] = self.server.entries[path].replace(
+            b"X-DL1250PB-BOOKING:1", b"DESCRIPTION:Telefonische Reservierung")
+        with db(self.settings.db) as connection:
+            connection.execute("DELETE FROM telephone_bookings")
+            connection.execute("UPDATE notifications SET state='sent' WHERE kind='confirmation'")
+        migrate(self.settings.db)
+        migrate(self.settings.db)
+        sent = []
+        process(self.settings, sender=lambda _, address, message: sent.append((address, message)))
+        process(self.settings, sender=lambda _, address, message: sent.append((address, message)))
+        self.assertEqual([address for address, _ in sent], [known])
+        first, last = re.search(r"Absagecode lautet ([0-9]{3}) ([0-9]{3})", sent[0][1].get_content()).groups()
+        phone = Phone("8", first, last, "1")
+        conversation(phone, self.settings, NUMBER)
+        self.assertIn("Dein Termin wurde abgesagt.", phone.spoken[-1])
+        self.assertEqual(len(self.server.entries), 1)
 
     def test_basic_credentials_and_relative_report_redirect_keep_booking_idempotent(self):
         self.assertEqual(book(self.settings, NUMBER, CS, self.start, self.end), "success")

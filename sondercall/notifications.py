@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from email.message import EmailMessage
 
-from .cancellation import cancellation_code
+from .cancellation import CODE_BLOCK, cancellation_code
 from .operations import MESSAGES, report
 from .storage import Maintenance, admission, db, lock
 
@@ -18,6 +18,8 @@ SUBJECTS = {
     "confirmation": "Reservierung bestätigt",
     "reminder_week": "Erinnerung (7 Tage)",
     "reminder": "Erinnerung (24 Stunden)",
+    "cancellation": "Absage bestätigt",
+    "code_update": "Dein Absagecode",
 }
 
 
@@ -117,6 +119,10 @@ def notification_message(settings, row, description, code=None):
     message["Reply-To"] = CANCELLATION_MAIL
     if row["kind"] == "confirmation":
         intro = f"deine Reservierung für das Sonderrufzeichen {settings.special} ist bestätigt."
+    elif row["kind"] == "cancellation":
+        intro = f"deine Reservierung für das Sonderrufzeichen {settings.special} wurde abgesagt."
+    elif row["kind"] == "code_update":
+        intro = f"hier ist dein aktueller Absagecode für deine Reservierung von {settings.special}."
     else:
         intro = f"hier ist die Erinnerung an deine Reservierung für das Sonderrufzeichen {settings.special}."
     date_format = "%d.%m.%Y %H:%M %Z"
@@ -129,19 +135,25 @@ def notification_message(settings, row, description, code=None):
     if settings.calendar_public:
         body.extend(("", "Im direkten Nextcloud-Kalender erscheinen Einträge nahezu in Echtzeit.",
                      settings.calendar_public))
-    if code:
-        body.extend(("", "Für eine telefonische Absage rufe von der Buchungsnummer an und drücke 8.",
-                     f"Dein Absagecode lautet {code}."))
-    reply_method = "alternativ per E-Mail" if code else "per E-Mail"
-    body.extend(("", f"Falls du den Termin doch nicht wahrnehmen möchtest, sag bitte {reply_method} an "
-                     f"{CANCELLATION_MAIL} ab, damit der Zeitraum wieder frei wird.", "",
-                 "Viel Spaß bei der Aktivierung und 73", f"Das {settings.special}-Team"))
+    if row["kind"] == "cancellation":
+        body.extend(("", "73", f"Das {settings.special}-Team"))
+    else:
+        body.extend(("", f"Nutze {settings.special} erst nach Eingang der Bestätigung und nur innerhalb des "
+                         "in den Kalendern eingetragenen Zeitraums."))
+        if code:
+            body.extend(("", "Für eine telefonische Absage rufe von der Buchungsnummer an und drücke 8.",
+                         f"Dein Absagecode lautet {code[:CODE_BLOCK]} {code[CODE_BLOCK:]}.",
+                         "Gib am Telefon zuerst die ersten drei und nach der Ansage die letzten drei Ziffern ein."))
+        reply_method = "alternativ per E-Mail" if code else "per E-Mail"
+        body.extend(("", f"Falls du den Termin doch nicht wahrnehmen möchtest, sag bitte {reply_method} an "
+                         f"{CANCELLATION_MAIL} ab, damit der Zeitraum wieder frei wird.", "",
+                     "Viel Spaß bei der Aktivierung und 73", f"Das {settings.special}-Team"))
     message.set_content("\n".join(body))
     return message
 
 
 def process(settings, *, store_factory=None, sender=send, timestamp=None):
-    from .booking import LEGACY_BOOKING_MARKER, UTC, CalDAVStore, bounds, events
+    from .booking import LEGACY_BOOKING_MARKER, UTC, CalDAVStore, bounds, events, telephone_entry
 
     if not settings.smtp_host or not settings.smtp_from:
         return
@@ -155,15 +167,21 @@ def process(settings, *, store_factory=None, sender=send, timestamp=None):
                 rows = connection.execute(
                     """SELECT n.*, b.nonce FROM notifications n LEFT JOIN telephone_bookings b
                        ON b.uid=n.uid AND b.recipient=n.recipient AND b.cancelled=0
-                       WHERE n.state='pending' AND n.due<=? ORDER BY n.due LIMIT 20""", (now,)
+                       WHERE n.state='pending' AND n.due<=? ORDER BY n.due, n.kind!='cancellation' LIMIT 20""", (now,)
                 ).fetchall()
             for row in rows:
                 failure = "calendar_error"
                 try:
                     expires = {"confirmation": row["ends"], "reminder_week": row["starts"] - DAY,
-                               "reminder": row["starts"]}[row["kind"]]
+                               "reminder": row["starts"], "code_update": row["starts"],
+                               "cancellation": row["ends"] + 90 * DAY}[row["kind"]]
                     if expires <= now:
                         outcome = "discarded"
+                    elif row["kind"] == "cancellation":
+                        # The cancellation transaction queued this only after the calendar verified deletion.
+                        failure = "smtp_error"
+                        sender(settings, row["recipient"], notification_message(settings, row, []))
+                        outcome = "sent"
                     else:
                         if store_factory is None:
                             window = (datetime.fromtimestamp(row["starts"], UTC),
@@ -187,12 +205,15 @@ def process(settings, *, store_factory=None, sender=send, timestamp=None):
                             description = str(event.get("DESCRIPTION", "")).splitlines()
                             if description[-1:] == [LEGACY_BOOKING_MARKER]:
                                 description.pop()
-                            failure = "smtp_error"
                             code = None
-                            if row["kind"] == "confirmation" and row["starts"] > now and row["nonce"]:
+                            if row["starts"] > now and row["nonce"] and telephone_entry(event):
                                 code = cancellation_code(settings, row["uid"], row["nonce"])
-                            sender(settings, row["recipient"], notification_message(settings, row, description, code))
-                            outcome = "sent"
+                            if row["kind"] == "code_update" and not code:
+                                outcome = "discarded"
+                            else:
+                                failure = "smtp_error"
+                                sender(settings, row["recipient"], notification_message(settings, row, description, code))
+                                outcome = "sent"
                 except smtplib.SMTPRecipientsRefused:
                     postpone(settings, row, now)
                     continue
