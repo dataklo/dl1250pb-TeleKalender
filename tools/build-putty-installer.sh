@@ -117,7 +117,6 @@ fi
 printf '\nWebverwaltung auf Port 80 für Commit %.12s geprüft.\n' "$commit"
 printf '%s\n' \
     'Im internen Netz im Browser http://CONTAINER-IP/ öffnen. Nach der Anmeldung zeigt Status die Betriebsbereitschaft.' \
-    'Die Webverwaltung bietet unter Konfiguration Einstellungen für Nextcloud, SMTP und SIP.' \
     'SIP, Nextcloud und SMTP in der Webverwaltung unter Einstellungen einrichten.' \
     "Erster Testanruf und Zugriff per SSH-Tunnel: $checkout/README.md"
 DL1250PB_INSTALL

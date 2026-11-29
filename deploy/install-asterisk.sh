@@ -2,7 +2,19 @@
 set -euo pipefail
 version=22.12.0
 commit=d3fb2aa68d38b5c931faec521ee7e54b3664130b
-if /usr/sbin/asterisk -V 2>/dev/null | grep -Fxq "Asterisk $version"; then exit 0; fi
+module_parent=/usr/lib/asterisk
+make_modules_accessible() {
+    if [[ ! -d $module_parent || -L $module_parent ]]; then
+        echo 'Asterisk-Modulpfad konnte nicht geprüft werden.' >&2
+        exit 1
+    fi
+    # The service must be able to traverse the root-owned library directory.
+    chmod a+rx "$module_parent"
+}
+if /usr/sbin/asterisk -V 2>/dev/null | grep -Fxq "Asterisk $version"; then
+    make_modules_accessible
+    exit 0
+fi
 if command -v asterisk >/dev/null || [[ -e /usr/sbin/asterisk ]]; then
     echo 'Vorhandene Asterisk-Installation zuerst separat prüfen.' >&2
     exit 1
@@ -30,5 +42,6 @@ menuselect/menuselect --disable BUILD_NATIVE --disable chan_iax2 --disable-categ
 # Limit GCC memory on small containers without disabling compiler hardening.
 build_flags=(-j1 REALLY_QUIET= DEBUG=-g0 OPTIMIZE=-O1)
 make "${build_flags[@]}"
-make "${build_flags[@]}" install
+(umask 0022; make "${build_flags[@]}" install)
+make_modules_accessible
 /usr/sbin/asterisk -V
