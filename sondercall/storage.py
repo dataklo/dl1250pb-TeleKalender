@@ -1,0 +1,94 @@
+import fcntl
+import re
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+import phonenumbers
+
+
+def normalize(value, country):
+    if not re.fullmatch(r"[+0-9 ()./-]+", value) or not re.fullmatch(r"\+[1-9][0-9]{0,2}", country):
+        raise ValueError("Ungültige Telefonnummer.")
+    number = re.sub(r"[ ()./-]", "", value)
+    if number.startswith("00"):
+        number = "+" + number[2:]
+    if number.startswith("0"):
+        number = country + number[1:]
+    if not re.fullmatch(r"\+[1-9][0-9]{5,14}", number):
+        raise ValueError("Bitte eine nationale Nummer mit 0 oder eine internationale Nummer eingeben.")
+    try:
+        parsed = phonenumbers.parse(number)
+    except phonenumbers.NumberParseException:
+        raise ValueError("Ungültige Landesvorwahl.") from None
+    if not phonenumbers.is_possible_number(parsed):
+        raise ValueError("Unplausible Telefonnummer.")
+    return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
+
+
+@contextmanager
+def db(path):
+    connection = sqlite3.connect(path, timeout=10)
+    connection.row_factory = sqlite3.Row
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
+
+
+def migrate(path, directory=None):
+    directory = directory or Path(__file__).with_name("migrations")
+    migrations = sorted(directory.glob("*.sql"))
+    versions = [int(file.stem) for file in migrations]
+    if not versions or versions != list(range(1, len(versions) + 1)):
+        raise ValueError("Ungültige Migrationsfolge.")
+    with db(path) as connection:
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version > versions[-1]:
+            raise ValueError("Datenbankschema ist neuer als die Anwendung.")
+        for file, target in zip(migrations, versions):
+            if target > version:
+                connection.executescript(
+                    "BEGIN IMMEDIATE;\n" + file.read_text() +
+                    f"\nPRAGMA user_version = {target};\nCOMMIT;"
+                )
+
+
+def backup(source, destination):
+    with db(source) as live, db(destination) as copy:
+        live.backup(copy)
+        if copy.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise ValueError("Datenbankprüfung fehlgeschlagen.")
+
+
+@contextmanager
+def lock(state, name, *, shared=False, blocking=True):
+    with (state / (name + ".lock")).open("a+b") as handle:
+        flags = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+        fcntl.flock(handle, flags | (0 if blocking else fcntl.LOCK_NB))
+        yield
+
+
+class Maintenance(Exception):
+    pass
+
+
+@contextmanager
+def admission(settings, name):
+    try:
+        with lock(settings.state, name, shared=True, blocking=False):
+            with lock(settings.state, "gate", shared=True, blocking=False):
+                if any((settings.state / item).exists() for item in ("maintenance", "recovery.json")):
+                    raise Maintenance
+            yield
+    except BlockingIOError as error:
+        raise Maintenance from error
+
+
+def active(path, number):
+    with db(path) as connection:
+        row = connection.execute(
+            "SELECT call FROM numbers WHERE number=? AND active=1", (number,)
+        ).fetchone()
+    return row["call"] if row else None

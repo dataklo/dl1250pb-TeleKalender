@@ -1,0 +1,16 @@
+# Internen Namen, Container-LAN-IP und Netzwerk anpassen.
+server {
+    listen 192.0.2.30:443 ssl;
+    server_name sondercall.example.internal;
+    ssl_certificate /etc/nginx/ssl/sondercall-fullchain.pem;
+    ssl_certificate_key /etc/nginx/ssl/sondercall.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    allow 192.0.2.0/24;
+    deny all;
+    location = /health { return 404; }
+    location / {
+        proxy_pass http://127.0.0.1:8765;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}

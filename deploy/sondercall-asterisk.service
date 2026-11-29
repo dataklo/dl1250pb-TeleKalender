@@ -1,0 +1,19 @@
+[Unit]
+Description=Asterisk für Sondercall
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=asterisk
+Group=asterisk
+SupplementaryGroups=sondercall
+UMask=0007
+RuntimeDirectory=asterisk
+ExecStart=/usr/sbin/asterisk -f -C /etc/asterisk/asterisk.conf
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

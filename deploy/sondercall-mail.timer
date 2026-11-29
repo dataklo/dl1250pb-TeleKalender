@@ -1,0 +1,10 @@
+[Unit]
+Description=Sondercall Mail-Warteschlange
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+Persistent=yes
+Unit=sondercall-mail.service
+
+[Install]
+WantedBy=timers.target

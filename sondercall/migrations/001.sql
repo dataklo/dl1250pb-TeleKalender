@@ -1,0 +1,12 @@
+CREATE TABLE numbers (
+ number TEXT PRIMARY KEY, call TEXT NOT NULL, active INTEGER NOT NULL CHECK(active IN (0,1)),
+ note TEXT NOT NULL, modified TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE admin (id INTEGER PRIMARY KEY CHECK(id=1), password TEXT NOT NULL);
+CREATE TABLE attempts (time INTEGER NOT NULL);
+CREATE TABLE jobs (
+ id INTEGER PRIMARY KEY, action TEXT NOT NULL CHECK(action IN ('check','install')),
+ phase TEXT NOT NULL DEFAULT 'Warteschlange', target TEXT, detail TEXT NOT NULL DEFAULT '',
+ created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, finished TEXT
+);
+CREATE UNIQUE INDEX one_pending_job ON jobs((1)) WHERE finished IS NULL;

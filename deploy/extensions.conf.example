@@ -1,0 +1,12 @@
+[general]
+static=yes
+writeprotect=yes
+
+[sondercall-incoming]
+; kontaktbasierte Zustellung; bei anderer Zustellung exakte Zielrufnummer ergänzen
+exten => sondercall-in,1,Goto(s,1)
+exten => s,1,Answer()
+ same => n,Set(AGISIGHUP=yes)
+ same => n,Set(AGIEXITONHANGUP=no)
+ same => n,AGI(sondercall-agi)
+ same => n,Hangup()

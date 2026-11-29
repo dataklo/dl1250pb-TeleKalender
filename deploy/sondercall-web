@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+cd -P /opt/sondercall/current
+exec .venv/bin/gunicorn --no-control-socket --workers 2 --threads 2 --bind 127.0.0.1:8765 'sondercall.web:create_app()'

@@ -1,0 +1,16 @@
+[Unit]
+Description=Sondercall Buchungsmails
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=sondercall-web
+Group=sondercall
+UMask=0007
+ExecStart=/usr/local/lib/sondercall/mail
+TimeoutStartSec=3min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/sondercall

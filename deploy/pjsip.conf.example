@@ -1,0 +1,49 @@
+; Eigenständige Konfiguration für den dedizierten Container.
+; Platzhalter ersetzen. Provider-SIP-Identität und Anrufnummer getrennt prüfen.
+[sondercall-udp]
+type=transport
+protocol=udp
+bind=0.0.0.0:5060
+; Bei tatsächlichem NAT passend setzen:
+;local_net=192.0.2.0/24
+;external_signaling_address=203.0.113.10
+;external_media_address=203.0.113.10
+
+[sondercall-auth]
+type=auth
+auth_type=userpass
+username=PROVIDER_AUTH_USERNAME
+password=PROVIDER_PASSWORD
+
+[sondercall-registration]
+type=registration
+transport=sondercall-udp
+outbound_auth=sondercall-auth
+server_uri=sip:registrar.example.invalid
+client_uri=sip:PROVIDER_SIP_USER@registrar.example.invalid
+contact_user=sondercall-in
+retry_interval=60
+forbidden_retry_interval=300
+; Nur wenn der Anbieter einen Outbound-Proxy verlangt:
+;outbound_proxy=sip:proxy.example.invalid\;lr
+
+[sondercall-provider]
+type=endpoint
+transport=sondercall-udp
+context=sondercall-incoming
+disallow=all
+allow=alaw,ulaw
+direct_media=no
+dtmf_mode=rfc4733
+identify_by=ip
+; Nur aktivieren, wenn der Provider die P-Asserted-Identity garantiert prüft:
+trust_id_inbound=no
+rtp_symmetric=yes
+force_rport=yes
+
+[sondercall-identify]
+type=identify
+endpoint=sondercall-provider
+; Dokumentierte eingehende Signalisierungsnetze des Anbieters einsetzen.
+; Für jedes zusätzliche Netz eine eigene match-Zeile.
+match=192.0.2.10/32

@@ -1,0 +1,36 @@
+{% extends 'base.html' %}{% block content %}
+<h1>Rufnummernverwaltung</h1>
+<div class="layout">
+<section>
+<h2>Zuordnungen</h2>
+<form method="get" class="toolbar"><label>Suche <input name="q" value="{{ q }}"></label>
+<label>Freigabe <select name="status"><option value="">Alle</option><option value="1" {% if status=='1' %}selected{% endif %}>Aktiv</option><option value="0" {% if status=='0' %}selected{% endif %}>Gesperrt</option></select></label><button>Filtern</button></form>
+<ul class="rows">
+{% for row in rows %}
+<li><div><strong>{{ row.call }}</strong> <span class="state {{ 'active' if row.active else '' }}">{{ 'Aktiv' if row.active else 'Gesperrt' }}</span><br>
+<span>{{ row.number }}</span>{% if row.email %}<br><span>{{ row.email }}</span>{% endif %}{% if row.note %}<p>{{ row.note }}</p>{% endif %}<small>Geändert {{ row.modified }} UTC</small></div>
+<div class="actions"><a href="{{ url_for('index', edit=row.number) }}">Bearbeiten</a>
+<form method="post" action="{{ url_for('numbers') }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><input type="hidden" name="old" value="{{ row.number }}"><button class="quiet" name="operation" value="toggle">{{ 'Sperren' if row.active else 'Aktivieren' }}</button></form>
+<details><summary>Löschen</summary><form method="post" action="{{ url_for('numbers') }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><input type="hidden" name="old" value="{{ row.number }}"><label class="check"><input type="checkbox" name="confirmed" value="1" required> Löschung bestätigen</label><button class="danger" name="operation" value="delete">Endgültig löschen</button></form></details></div></li>
+{% else %}<li>Keine Zuordnungen gefunden.</li>{% endfor %}
+</ul></section>
+<aside>
+<section><h2>{{ 'Zuordnung bearbeiten' if selected else 'Zuordnung anlegen' }}</h2>
+<form action="{{ url_for('numbers') }}" method="post"><input type="hidden" name="csrf" value="{{ csrf() }}"><input type="hidden" name="old" value="{{ selected.number if selected else '' }}">
+<label>Telefonnummer <input type="tel" name="number" required value="{{ selected.number if selected else '' }}"></label>
+<label>Persönliches Rufzeichen <input name="call" required maxlength="24" value="{{ selected.call if selected else '' }}"></label>
+<label>E-Mail für Bestätigung und Erinnerung <input type="email" name="email" maxlength="254" value="{{ selected.email if selected else '' }}"></label>
+<label>Interne Notiz <textarea name="note" maxlength="500">{{ selected.note if selected else '' }}</textarea></label>
+<label class="check"><input type="checkbox" name="active" value="1" {% if not selected or selected.active %}checked{% endif %}> Freigegeben</label>
+<button name="operation" value="save">Speichern</button> {% if selected %}<a href="{{ url_for('index') }}">Abbrechen</a>{% endif %}</form></section>
+<section><h2>Software-Updates</h2><p>Version {{ version }}<br><code>{{ commit }}</code></p>
+{% if updates %}
+{% if job %}<p role="status"><strong>{{ job.phase }}</strong> {{ job.detail }}</p>{% if not job.finished %}<p><a href="{{ url_for('index') }}">Status neu laden</a></p>{% endif %}{% endif %}
+{% if checked %}<p>Zuletzt geprüfter Commit<br><code>{{ checked.target }}</code><br>{{ checked.created }} UTC</p>{% endif %}
+{% if last_install %}<p>Letzter Installationsversuch<br>{{ last_install.phase }} · {{ last_install.finished or last_install.created }} UTC</p>{% endif %}
+<form method="post" action="{{ url_for('update') }}"><input type="hidden" name="csrf" value="{{ csrf() }}">
+<button class="quiet" name="action" value="check" {% if job and not job.finished %}disabled{% endif %}>Auf Updates prüfen</button>
+<button name="action" value="install" {% if job and not job.finished %}disabled{% endif %}>Update installieren</button></form>
+{% else %}<p>Für Updates in <code>/etc/sondercall/config.toml</code> die GitHub-Quelle und den Branch konfigurieren und die Dienste neu laden.</p>{% endif %}
+</section></aside>
+</div>{% endblock %}

@@ -1,0 +1,346 @@
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from datetime import timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+from werkzeug.security import generate_password_hash
+
+from sondercall.settings import Settings
+from sondercall.storage import Maintenance, admission, db, lock, migrate
+from sondercall.updater import UpdateError, Worker
+from sondercall.web import create_app
+
+ROOT = Path(__file__).resolve().parents[1]
+NUMBER = "+12025550110"
+PASSWORD = "test-password-local-only"
+
+
+def git(folder, *arguments):
+    return subprocess.check_output(["git", *arguments], cwd=folder, stderr=subprocess.PIPE, text=True).strip()
+
+
+def token(response):
+    return re.search(rb'name="csrf" value="([^"]+)"', response.data)[1].decode()
+
+
+class WebTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.settings = Settings(state=Path(self.temp.name), secret="test" * 16,
+                                 repository="https://github.com/example/fixture.git")
+        migrate(self.settings.db)
+        with db(self.settings.db) as connection:
+            connection.execute("INSERT INTO admin VALUES(1,?)", (generate_password_hash(PASSWORD),))
+        self.app = create_app(self.settings)
+        self.client = self.app.test_client()
+
+    def login(self):
+        response = self.client.post("/login", data={"csrf": token(self.client.get("/login")), "password": PASSWORD})
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("HttpOnly", response.headers["Set-Cookie"])
+        self.assertIn("SameSite=Strict", response.headers["Set-Cookie"])
+        return token(self.client.get("/"))
+
+    def test_auth_csrf_logout_expiry_and_password_reset(self):
+        self.assertEqual(self.client.get("/").status_code, 302)
+        for path in ("/numbers", "/update", "/logout"):
+            self.assertEqual(self.client.post(path).status_code, 401)
+        self.assertEqual(self.client.post("/login").status_code, 403)
+        csrf = self.login()
+        for path in ("/numbers", "/update", "/logout"):
+            for supplied in ({}, {"csrf": "wrong"}):
+                self.assertEqual(self.client.post(path, data=supplied).status_code, 403)
+        self.assertEqual(self.client.post("/logout", data={"csrf": csrf}).status_code, 302)
+        self.assertEqual(self.client.get("/").status_code, 302)
+        self.login()
+        with patch("time.time", return_value=time.time() + timedelta(minutes=31).total_seconds()):
+            self.assertEqual(self.client.get("/").status_code, 302)
+        self.login()
+        with db(self.settings.db) as connection:
+            connection.execute("INSERT INTO numbers(number,call,active,note) VALUES(?, 'DL1ABC',1,'')", (NUMBER,))
+            connection.execute("UPDATE admin SET password=?", (generate_password_hash("new-password-only-local"),))
+        self.assertEqual(self.client.get("/").status_code, 302)
+        response = self.client.post("/login", data={"csrf": token(self.client.get("/login")),
+                                                      "password": "new-password-only-local"})
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(b"DL1ABC", self.client.get("/").data)
+
+    def test_rate_limit(self):
+        csrf = token(self.client.get("/login"))
+        for _ in range(8):
+            self.assertEqual(self.client.post("/login", data={"csrf": csrf, "password": "wrong"}).status_code, 401)
+        self.assertEqual(self.client.post("/login", data={"csrf": csrf, "password": PASSWORD}).status_code, 429)
+
+    def test_crud_filter_validation_and_persistence(self):
+        csrf = self.login()
+
+        def post(operation, **data):
+            return self.client.post("/numbers", data={"csrf": csrf, "operation": operation, **data},
+                                    follow_redirects=True)
+
+        fields = {"number": NUMBER, "call": "dl1abc/p", "active": "1",
+                  "note": "<script>alert(1)</script>", "email": "om@example.test"}
+        response = post("save", **fields)
+        self.assertIn(b"DL1ABC/P", response.data)
+        self.assertIn(b"&lt;script&gt;", response.data)
+        self.assertNotIn(b"<script>alert", response.data)
+        self.assertIn(b"om@example.test", response.data)
+        self.assertIn("bereits zugeordnet", post("save", **fields).get_data(as_text=True))
+        self.assertIn("Ungültiges Rufzeichen", post("save", **dict(fields, call="<bad>")).get_data(as_text=True))
+        self.assertIn("Ungültige E-Mail", post("save", **dict(fields, email="bad")).get_data(as_text=True))
+        second = "+12025550111"
+        self.assertIn(b"DL2BBB", post("save", old=NUMBER, **dict(fields, number=second, call="dl2bbb")).data)
+        self.assertIn(b"DL2BBB", self.client.get("/?q=dl2&status=1").data)
+        self.assertNotIn(b"DL2BBB", self.client.get("/?q=nomatch").data)
+        post("toggle", old=second)
+        self.assertNotIn(b"DL2BBB", self.client.get("/?status=1").data)
+        self.assertIn(b"DL2BBB", self.client.get("/?status=0").data)
+        post("toggle", old=second)
+        self.assertIn(b"DL2BBB", self.client.get("/?status=1").data)
+        self.assertEqual(post("delete", old=second).status_code, 400)
+        restarted = create_app(self.settings)
+        with restarted.test_client() as client:
+            client.post("/login", data={"csrf": token(client.get("/login")), "password": PASSWORD})
+            self.assertIn(b"DL2BBB", client.get("/").data)
+        post("delete", old=second, confirmed="1")
+        self.assertNotIn(b"DL2BBB", self.client.get("/").data)
+
+    def test_maintenance_read_and_deduplicated_jobs(self):
+        csrf = self.login()
+        with lock(self.settings.state, "gate"):
+            self.assertEqual(self.client.get("/").status_code, 200)
+            self.assertEqual(self.client.post("/numbers", data={"csrf": csrf}).status_code, 503)
+            self.assertEqual(self.client.post("/update", data={"csrf": csrf, "action": "install"}).status_code, 503)
+        for _ in range(2):
+            answer = self.client.post("/update", data={"csrf": csrf, "action": "install",
+                "repository": "https://unknown.test/code", "branch": "other", "cmd": "touch /tmp/unsafe"})
+            self.assertEqual(answer.status_code, 303)
+        with db(self.settings.db) as connection:
+            self.assertEqual([row["action"] for row in connection.execute("SELECT * FROM jobs")], ["install"])
+        self.assertEqual(self.settings.repository, "https://github.com/example/fixture.git")
+
+
+class LocalWorker(Worker):
+    def install_dependencies(self, release):
+        if (release / "fail-dependencies").exists():
+            raise UpdateError("Abhängigkeitsinstallation fehlgeschlagen.")
+        bin_dir = release / ".venv/bin"
+        bin_dir.mkdir(parents=True)
+        python = bin_dir / "python"
+        python.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + ' "$@"\n')
+        python.chmod(0o750)
+
+
+class UpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        path = Path(self.temp.name)
+        self.repo = path / "repo"
+        self.repo.mkdir()
+        git(self.repo, "init", "-b", "main")
+        git(self.repo, "config", "user.name", "Fixture")
+        git(self.repo, "config", "user.email", "fixture@example.test")
+        for folder in ("sondercall", "deploy"):
+            shutil.copytree(ROOT / folder, self.repo / folder, ignore=shutil.ignore_patterns("__pycache__"))
+        (self.repo / "tests").mkdir()
+        (self.repo / "tests/test_release.py").write_text(
+            "import unittest\nclass TestRelease(unittest.TestCase):\n"
+            "    def test_import(self):\n        from sondercall.web import create_app\n"
+            "        self.assertTrue(callable(create_app))\n")
+        (self.repo / "VERSION").write_text("1.0.0\n")
+        self.previous = self.commit()
+        self.s = Settings(state=path / "state", root=path / "opt", backups=path / "backups",
+                          secret="update fixture only-" * 3, repository=str(self.repo), drain_seconds=1)
+        for folder in (self.s.state, self.s.root / "releases", self.s.backups):
+            folder.mkdir(parents=True)
+        release = self.s.root / "releases" / self.previous
+        shutil.copytree(self.repo, release, ignore=shutil.ignore_patterns(".git"))
+        (release / "COMMIT").write_text(self.previous)
+        (self.s.root / "current").symlink_to(release)
+        (self.s.state / "local.toml").write_text("local-only = true")
+        migrate(self.s.db)
+        with db(self.s.db) as connection:
+            connection.execute("INSERT INTO numbers(number,call,active,note,email) VALUES(?, 'DL1ABC',0,'local','user@example.test')", (NUMBER,))
+            connection.execute("INSERT INTO admin VALUES(1,?)", (generate_password_hash(PASSWORD),))
+        self.restarts = []
+        self.false_health = False
+        self.no_restart = False
+        self.running = self.previous
+        self.worker = LocalWorker(self.s, restart=self.restart, health=self.health,
+                                  validate_remote=lambda _: None)
+
+    def commit(self):
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-m", "Fixture release", "--allow-empty")
+        return git(self.repo, "rev-parse", "HEAD")
+
+    def release(self, version="1.1.0"):
+        (self.repo / "VERSION").write_text(version + "\n")
+        return self.commit()
+
+    def restart(self):
+        resolved = (self.s.root / "current").resolve().name
+        self.restarts.append(resolved)
+        if self.no_restart and resolved != self.previous:
+            raise UpdateError("Dienststart fehlgeschlagen.")
+        self.running = self.previous if self.false_health else resolved
+
+    def health(self, settings, expected):
+        self.assertEqual(settings.db, self.s.db)
+        with db(settings.db) as connection:
+            connection.execute("SELECT * FROM numbers").fetchall()
+        if self.running != expected:
+            raise UpdateError("Commit stimmt nicht.")
+        # Import the installed application in a separate Python process for its reported commit.
+        active = (self.s.root / "current").resolve()
+        command = (
+            "import sys; from pathlib import Path; from sondercall.settings import Settings; "
+            "from sondercall.web import create_app; "
+            "app=create_app(Settings(state=Path(sys.argv[1]),secret='x'*48)); "
+            "print(app.test_client().get('/health').json['commit'])"
+        )
+        reported = subprocess.check_output([sys.executable, "-c", command, str(settings.state)],
+                                           text=True, cwd=active).strip()
+        self.assertEqual(reported, expected)
+
+    def enqueue(self, action="install"):
+        with db(self.s.db) as connection:
+            connection.execute("INSERT INTO jobs(action) VALUES(?)", (action,))
+
+    def phase(self):
+        with db(self.s.db) as connection:
+            return connection.execute("SELECT phase FROM jobs ORDER BY id DESC LIMIT 1").fetchone()[0]
+
+    def unchanged(self):
+        with db(self.s.db) as connection:
+            row = connection.execute("SELECT call, active, note, email FROM numbers").fetchone()
+            self.assertEqual(tuple(row), ("DL1ABC", 0, "local", "user@example.test"))
+            self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertEqual(connection.execute("SELECT count(*) FROM admin").fetchone()[0], 1)
+        self.assertEqual((self.s.state / "local.toml").read_text(), "local-only = true")
+
+    def test_current_check_and_actual_install_after_http_response(self):
+        self.enqueue()
+        self.worker.process()
+        self.assertEqual(self.phase(), "Bereits aktuell")
+        self.assertEqual(self.restarts, [])
+        target = self.release()
+        self.enqueue("check")
+        self.worker.process()
+        self.assertEqual(self.phase(), "Update verfügbar")
+        self.assertEqual(self.restarts, [])
+        app = create_app(self.s)
+        with app.test_client() as client:
+            client.post("/login", data={"csrf": token(client.get("/login")), "password": PASSWORD})
+            csrf = token(client.get("/"))
+            request = {"csrf": csrf, "action": "install", "repository": "/wrong", "branch": "wrong"}
+            for _ in range(2):
+                self.assertEqual(client.post("/update", data=request).status_code, 303)
+        self.assertEqual(self.worker.current().name, self.previous)
+        del app
+        # Worker action occurs only after request completion.
+        fresh_worker = LocalWorker(self.s, restart=self.restart, health=self.health,
+                                   validate_remote=lambda _: None)
+        fresh_worker.process()
+        self.assertEqual(self.phase(), "Erfolgreich")
+        self.assertEqual(fresh_worker.current().name, target)
+        self.assertEqual(self.restarts, [target])
+        self.unchanged()
+
+    def test_waits_for_live_call_and_drains_before_switch(self):
+        target = self.release()
+        self.enqueue()
+        with admission(self.s, "calls"):
+            thread = threading.Thread(target=self.worker.process)
+            thread.start()
+            for _ in range(100):
+                if self.phase() == "Warten auf laufende Anrufe":
+                    break
+                time.sleep(0.01)
+            self.assertEqual(self.phase(), "Warten auf laufende Anrufe")
+            for _ in range(100):
+                try:
+                    with admission(self.s, "calls"):
+                        pass
+                except Maintenance:
+                    break
+                time.sleep(0.01)
+            else:
+                self.fail("Neue Anrufe wurden nicht angehalten.")
+            self.assertEqual(self.worker.current().name, self.previous)
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(self.worker.current().name, target)
+        with admission(self.s, "calls"):
+            pass
+
+    def test_drain_timeout_resumes_admission(self):
+        self.release()
+        self.enqueue()
+        with admission(self.s, "calls"):
+            self.worker.process()
+        self.assertEqual(self.phase(), "Update fehlgeschlagen")
+        self.assertEqual(self.worker.current().name, self.previous)
+        with admission(self.s, "calls"):
+            pass
+
+    def test_remote_dependency_and_test_failures(self):
+        original = self.s.repository
+        self.s.repository += "/missing"
+        self.enqueue()
+        self.worker.process()
+        self.assertEqual(self.phase(), "Update fehlgeschlagen")
+        self.s.repository = original
+        (self.repo / "fail-dependencies").touch()
+        self.commit()
+        self.enqueue()
+        self.worker.process()
+        self.assertEqual(self.phase(), "Update fehlgeschlagen")
+        (self.repo / "fail-dependencies").unlink()
+        (self.repo / "tests/test_release.py").write_text("raise RuntimeError('broken release')\n")
+        self.commit()
+        self.enqueue()
+        self.worker.process()
+        self.assertEqual(self.phase(), "Update fehlgeschlagen")
+        self.assertEqual(self.worker.current().name, self.previous)
+        self.assertEqual(self.restarts, [])
+        self.unchanged()
+
+    def test_failed_migration_wrong_commit_and_failed_start_roll_back(self):
+        migration = self.repo / "sondercall/migrations/003.sql"
+        migration.write_text("UPDATE numbers SET active=9;\n")
+        self.commit()
+        self.enqueue()
+        self.worker.process()
+        self.assertEqual(self.phase(), "Vorherige Version wiederhergestellt")
+        migration.write_text("UPDATE numbers SET note='migrated';\n")
+        target = self.commit()
+        self.false_health = True
+        self.enqueue()
+        self.worker.process()
+        self.assertEqual(self.phase(), "Vorherige Version wiederhergestellt")
+        self.assertEqual(self.restarts[-2:], [target, self.previous])
+        self.false_health = False
+        self.no_restart = True
+        self.enqueue()
+        self.worker.process()
+        self.assertEqual(self.phase(), "Vorherige Version wiederhergestellt")
+        self.assertEqual(self.worker.current().name, self.previous)
+        self.assertFalse(self.worker.journal.exists())
+        self.unchanged()
+        app = create_app(self.s)
+        with app.test_client() as client:
+            client.post("/login", data={"csrf": token(client.get("/login")), "password": PASSWORD})
+            page = client.get("/").get_data(as_text=True)
+            self.assertIn("Vorherige Version wiederhergestellt", page)
+            self.assertNotIn("Erfolgreich", page)

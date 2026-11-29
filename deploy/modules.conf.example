@@ -1,0 +1,4 @@
+[modules]
+autoload=yes
+noload=chan_sip.so
+noload=res_pjsip_endpoint_identifier_anonymous.so

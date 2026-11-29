@@ -1,0 +1,23 @@
+special = "DL1250PB"
+country = "+49"
+zone = "Europe/Berlin"
+secret = "" # Der Installer erzeugt einen lokalen Sitzungsschlüssel.
+secure_cookie = false # true bei HTTPS, danach Webdienst neu starten
+calendar = "" # https://cloud.example.org/remote.php/dav/calendars/username/kalenderkennung/
+username = ""
+password = "" # Separates Nextcloud-App-Passwort
+calendar_web = "https://dl1250pb.de/#kalender"
+contact = "qso@dl1250pb.de"
+repository = "https://github.com/dataklo/dl1250pb-TeleKalender.git"
+branch = "main"
+seconds = 12
+attempts = 3
+drain_seconds = 180
+
+# Bestehenden Mailserver per TLS verwenden; leer bedeutet Versand ausgesetzt.
+calendar_mail = "kalender-eintrag@dl1250pb.de"
+smtp_host = ""
+smtp_port = 587
+smtp_user = ""
+smtp_password = ""
+smtp_from = ""

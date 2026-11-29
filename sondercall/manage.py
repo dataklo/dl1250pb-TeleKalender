@@ -1,0 +1,65 @@
+import argparse
+import getpass
+import tempfile
+from pathlib import Path
+
+from werkzeug.security import generate_password_hash
+
+from .settings import Settings
+from .storage import admission, backup, db, migrate
+from .web import create_app
+
+
+def main():
+    cli = argparse.ArgumentParser()
+    cli.add_argument("action", choices=["migrate", "password", "backup", "restore-offline", "mail-status", "verify"])
+    cli.add_argument("--database", type=Path)
+    cli.add_argument("--destination", type=Path)
+    args = cli.parse_args()
+    if args.action == "verify":
+        with tempfile.TemporaryDirectory() as folder:
+            settings = Settings(state=Path(folder), secret="verification-only-" * 3)
+            migrate(settings.db)
+            app = create_app(settings)
+            if app.test_client().get("/health").status_code != 200:
+                raise SystemExit("Anwendungsprüfung fehlgeschlagen.")
+        return
+    if args.action == "restore-offline":
+        if not args.database or not args.database.is_file() or not args.destination or not args.destination.is_file():
+            cli.error("Vorhandene Sicherung (--database) und vorhandene Ziel-DB (--destination) angeben.")
+        if args.database.samefile(args.destination):
+            cli.error("Quell- und Zieldatei müssen verschieden sein.")
+        with db(args.database) as source:
+            if source.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                cli.error("Sicherung ist inkonsistent.")
+            if not source.execute("SELECT name FROM sqlite_master WHERE name='numbers'").fetchone():
+                cli.error("Sicherung enthält keine Zuordnungen.")
+        backup(args.database, args.destination)
+        return
+    if args.action == "migrate" and args.database:
+        migrate(args.database)
+        return
+    settings = Settings.load()
+    if args.action == "migrate":
+        migrate(settings.db)
+    elif args.action == "backup":
+        if not args.destination or args.destination.exists():
+            cli.error("Neues Sicherungsziel mit --destination angeben.")
+        with admission(settings, "admin"):
+            backup(settings.db, args.destination)
+    elif args.action == "mail-status":
+        with db(settings.db) as connection:
+            for row in connection.execute("SELECT kind, state, count(*) FROM notifications GROUP BY kind, state"):
+                print(*row)
+    elif args.action == "password":
+        password = getpass.getpass("Neues Betreiberpasswort (mindestens 12 Zeichen): ")
+        if len(password) < 12 or password != getpass.getpass("Passwort wiederholen: "):
+            cli.error("Passwort zu kurz oder Wiederholung stimmt nicht.")
+        with admission(settings, "admin"), db(settings.db) as connection:
+            connection.execute("INSERT INTO admin VALUES(1,?) ON CONFLICT(id) DO UPDATE SET password=excluded.password",
+                               (generate_password_hash(password),))
+            connection.execute("DELETE FROM attempts")
+
+
+if __name__ == "__main__":
+    main()

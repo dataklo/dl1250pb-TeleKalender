@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+umask 0007
+cd -P /opt/sondercall/current
+exec .venv/bin/python -m sondercall.agi

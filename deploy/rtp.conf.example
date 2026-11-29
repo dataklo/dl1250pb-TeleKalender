@@ -1,0 +1,4 @@
+[general]
+rtpstart=12000
+rtpend=12099
+strictrtp=yes

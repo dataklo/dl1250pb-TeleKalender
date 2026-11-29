@@ -1,0 +1,18 @@
+[Unit]
+Description=Sondercall Telefonkalender Verwaltung
+After=network.target
+
+[Service]
+User=sondercall-web
+Group=sondercall
+UMask=0007
+ExecStart=/usr/local/lib/sondercall/web
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/sondercall
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+# Arbeit an Sondercall-Reservierung
+
+Der Produktivbetrieb läuft in einem dedizierten Debian-13-LXC auf Proxmox. In Cloud-Aufgaben den vorhandenen Checkout verwenden. Zugangsdaten, lokale Konfiguration, Zuordnungen, Laufzeitdaten, Sicherungen und eigene Ansagen bleiben außerhalb von Git und Releases.
+
+- sondercall.agi.conversation nimmt vertrauenswürdige Asterisk-Caller-ID und ein Telefonobjekt mit say, digits und hung_up entgegen. Nach Begrüßung eröffnet 9 eine neue Buchung. Keine PIN oder SMS. Änderungen und Löschungen per E-Mail an qso@dl1250pb.de. Nutzung des Sonderrufzeichens erst nach Eingang der Bestätigung.
+- DTMF: TTMMJJ/HHMM, Start und Ende, optionale Band-/Betriebsartcodes (Raute überspringt), Zusammenfassung, dann 1 bestätigt, 2 wiederholt, 0 bricht ab. Küchenzeit bedeutet konfigurierbare Ortszeit, standardmäßig Europe/Berlin. Doppelte und fehlende Ortszeiten bei der Zeitumstellung abweisen.
+- sondercall.booking.book(settings, number, call, start, end, *, details=...) erhält normalisierte Nummer, begrüßtes persönliches Rufzeichen und eindeutige UTC-Zeitpunkte. Rückgaben success, denied, collision, technical, invalid. Persönliches Rufzeichen im Kalendertitel, Kombinationen in der Beschreibung, keine Telefonnummern oder E-Mail-Adressen im Kalender.
+- Prüfen und Schreiben unter derselben prozesssicheren Buchungssperre. Zeitintervalle sind halboffen. Vor dem Schreiben erneut Freigabe und Zeitpunkt prüfen. Stabile UID, CalDAV-Precondition und Rücklesen erhalten. SMTP-Versand erst nach Verifikation des Termins. SQLite speichert dabei Betriebsmetadaten.
+- Keine Updates im Webprozess. Persistente Jobs, Wartungs-/Gesprächssperren, SQLite-Backup, versionierte Migration, atomaren Symlinkwechsel, Commit-Healthcheck und geprüften Rückfall erhalten. Systemänderungen erfordern manuelle Installation.
+- Tests mit .venv/bin/python -m unittest discover -s tests -v und .venv/bin/python -m sondercall.manage verify. Pins in requirements.txt. Tests verwenden synthetische Nummern, temporäre DBs und lokale Git-Repositories.
