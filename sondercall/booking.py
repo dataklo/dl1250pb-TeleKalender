@@ -18,6 +18,7 @@ from .storage import active, lock
 UTC = timezone.utc
 log = logging.getLogger(__name__)
 logging.getLogger("caldav").setLevel(logging.CRITICAL)
+BOOKING_PROPERTY = "X-DL1250PB-BOOKING"
 
 
 class CalendarError(Exception):
@@ -279,8 +280,6 @@ def book(settings, number, call, start, end, store_factory=CalDAVStore, now=None
     now = now or (lambda: datetime.now(UTC))
     title = call
     uid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"sondercall:{settings.special}:{call}:{start.isoformat()}:{end.isoformat()}"))
-    marker = "Telefonische Reservierung"
-    description = " / ".join(details) + "\n" + marker if details else marker
 
     def identical(payload):
         if payload is None:
@@ -289,8 +288,10 @@ def book(settings, number, call, start, end, store_factory=CalDAVStore, now=None
         if len(components) != 1:
             raise CalendarError("readback")
         event = components[0]
+        owned = (event.get(BOOKING_PROPERTY) == "1" or
+                 str(event.get("DESCRIPTION", "")).splitlines()[-1:] == ["Telefonische Reservierung"])
         if (str(event["UID"]) == uid and str(event.get("SUMMARY")) == title
-                and str(event.get("DESCRIPTION", "")).splitlines()[-1:] == [marker]
+                and owned
                 and event.get("STATUS") == "CONFIRMED"
                 and not any(key in event for key in ("RRULE", "RDATE", "RECURRENCE-ID"))
                 and bounds(event, settings.tz) == (start, end)):
@@ -326,10 +327,12 @@ def book(settings, number, call, start, end, store_factory=CalDAVStore, now=None
                 return "collision"
             item = Event()
             for key, value in {
-                "uid": uid, "summary": title, "description": description, "status": "CONFIRMED",
+                "uid": uid, "summary": title, BOOKING_PROPERTY: "1", "status": "CONFIRMED",
                 "dtstart": start, "dtend": end, "dtstamp": now(), "created": now(),
             }.items():
                 item.add(key, value)
+            if details:
+                item.add("description", " / ".join(details))
             calendar = Calendar()
             calendar.add("prodid", "-//DL1250PB//Sondercall//DE")
             calendar.add("version", "2.0")

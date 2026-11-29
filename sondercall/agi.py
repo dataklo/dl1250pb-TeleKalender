@@ -35,7 +35,7 @@ def spoken_option(value):
     if value.endswith("m") and value[:-1].isdigit():
         return value[:-1] + " Meter"
     if value == "digi":
-        return "Digital"
+        return "Sonstige digitale Betriebsarten"
     return " ".join(value.upper())
 
 

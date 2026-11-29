@@ -202,9 +202,16 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(self.store.writes, 2)
         _, entries = events(next(iter(self.store.entries.values())))
         self.assertEqual(str(entries[0]["SUMMARY"]), "DL1ABC")
-        self.assertEqual(str(entries[0]["DESCRIPTION"]).splitlines()[0], "80m, ssb / 10m, digi")
+        self.assertEqual(str(entries[0]["DESCRIPTION"]), "80m, ssb / 10m, digi")
         self.assertNotIn(NUMBERS[0], str(entries[0]))
         uid = next(iter(self.store.entries))
+        legacy = Calendar.from_ical(self.store.entries[uid])
+        legacy_event = legacy.walk("VEVENT")[0]
+        del legacy_event["X-DL1250PB-BOOKING"]
+        del legacy_event["DESCRIPTION"]
+        legacy_event.add("DESCRIPTION", "80m, ssb / 10m, digi\nTelefonische Reservierung")
+        self.store.entries[uid] = legacy.to_ical()
+        self.assertEqual(self.reserve(), "success")
         self.store.entries[uid] = payload(START, END)
         self.assertEqual(self.reserve(), "technical")
         self.assertEqual(self.store.writes, 2)
@@ -231,7 +238,7 @@ class CoreTests(unittest.TestCase):
 
     def test_hangup_restart_choices_and_whitelist_changes(self):
         times = ["", "310228", "041228", "1660", "1400", "051228", "1600"]
-        options = ["80", "01", "1", "99", "07", "#"]
+        options = ["80", "01", "1", "99", "07", "1", "10", "06", "1", "20", "04", "1", "40", "05", "#"]
         good = ["041228", "1400", "051228", "1600", "#", "#"]
         received = Mock(return_value="success")
         for end in ("0", None):
@@ -253,7 +260,9 @@ class CoreTests(unittest.TestCase):
         phone = Phone(["9"] + good + ["2"] + times + options + ["1"])
         conversation(phone, self.settings, NUMBERS[0], reserve=received, now=lambda: NOW)
         received.assert_called_once()
-        self.assertEqual(received.call_args.kwargs["details"], ("80m, ssb", "QO100, SAT"))
+        self.assertEqual(received.call_args.kwargs["details"],
+                         ("80m, ssb", "QO100, SAT", "10m, digi", "20m, ft8", "40m, ft4"))
+        self.assertTrue(any("Sonstige digitale Betriebsarten" in line for line in phone.spoken))
         self.assertTrue(any("abgelaufen" in line for line in phone.spoken))
         self.assertTrue(any("Uhrzeit gibt es nicht" in line for line in phone.spoken))
         phone = Phone(["9"] + good + ["1"])
@@ -265,6 +274,8 @@ class CoreTests(unittest.TestCase):
         with self.assertRaises(Hangup):
             conversation(phone, self.settings, NUMBERS[0], reserve=write_and_hangup, now=lambda: NOW)
         self.assertEqual(len(self.store.entries), 1)
+        _, booked = events(next(iter(self.store.entries.values())))
+        self.assertNotIn("DESCRIPTION", booked[0])
         for command in ("UPDATE numbers SET call='DL8BBB'", "UPDATE numbers SET active=0"):
             def changed(*args, **kwargs):
                 with db(self.settings.db) as connection:

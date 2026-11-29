@@ -155,7 +155,7 @@ Registrierung, eingehenden Kontext, Caller-ID, Sprache und DTMF einzeln testen. 
    | 40 m | 40 | 60 m | 60 |
    | 80 m | 80 | QO100 | 99 |
 
-   Betriebsarten: `01` SSB, `02` CW, `03` FM, `04` FT8, `05` FT4, `06` Digital, `07` SAT.
+   Betriebsarten: `01` SSB, `02` CW, `03` FM, `04` FT8, `05` FT4, `06` sonstige digitale Betriebsarten (`digi` im Kalender), `07` SAT.
 4. `1` bestätigt verbindlich, `2` wiederholt die Eingabe, `0` bricht ab.
 
 Die Kollisionsprüfung und das Schreiben erfolgen unter einer prozesssicheren Sperre, erst nach `1`. Vor dem Schreiben werden Freigabe und Uhrzeit erneut geprüft. Nicht lesbare Kalendereinträge verhindern eine neue Buchung. Absagen und leere Intervalle blockieren nicht. Eine lokale Sperre auf einer einzelnen aktiven Instanz kann manuelle CalDAV-Schreibzugriffe anderer Nutzer nicht koordinieren. Weitere Nutzer deshalb auf Leserechte beschränken. Manuelles Bearbeiten erfordert eine abgestimmte Wartungssperre und abgelaufene Gespräche.

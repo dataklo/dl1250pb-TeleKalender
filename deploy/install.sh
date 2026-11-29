@@ -135,8 +135,11 @@ if [[ ! -f $next_bootstrap/COMMIT ]]; then
     (
         umask 0022
         python3 -m venv "$next_bootstrap/.venv"
+        # The update worker runs release commands in their own environment.
         "$next_bootstrap/.venv/bin/python" -m pip install \
-            --no-input --no-cache-dir --only-binary=:all: -r "$src/requirements.txt"
+            --no-input --no-cache-dir --only-binary=:all: -c "$src/requirements.txt" phonenumbers tzdata
+        cd "$next_bootstrap"
+        runuser -u sondercall-update -- .venv/bin/python -c 'import sondercall.updater'
     )
     printf '%s\n' "$commit" > "$next_bootstrap/COMMIT"
 fi
