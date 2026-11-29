@@ -66,6 +66,8 @@ def bounds(event, zone):
         raise ValueError("DTEND und DURATION sind gleichzeitig gesetzt.")
     if end is None:
         default = timedelta(0) if isinstance(start, datetime) else timedelta(days=1)
+        if not isinstance(start, datetime) and duration is not None and (duration.seconds or duration.microseconds):
+            raise ValueError("Ganztägige Dauer muss aus ganzen Tagen bestehen.")
         end = start + (duration if duration is not None else default)
     if isinstance(start, datetime) != isinstance(end, datetime):
         raise ValueError("Unterschiedliche Kalendertypen für Start und Ende.")
@@ -97,6 +99,13 @@ def overlaps(payload, start, end, zone):
     for event in components:
         if event.get("STATUS") != "CANCELLED":
             bounds(event, zone)
+        elif "DTSTART" not in event:
+            recurrence = event.get("RECURRENCE-ID")
+            if recurrence is None:
+                calendar.subcomponents.remove(event)
+            else:
+                # Keep the cancellation attached to the original occurrence.
+                event.add("DTSTART", recurrence.dt)
     padding = timedelta(days=2)
     # Widen recurrence expansion for floating and all-day events, then compare in UTC.
     occurrences = recurring_ical_events.of(calendar, keep_recurrence_attributes=True).between(
@@ -219,6 +228,8 @@ def book(settings, number, call, start, end, store_factory=CalDAVStore, now=None
             if start < now():
                 return "invalid"
             enqueue(settings, uid, number, title, int(start.timestamp()), int(end.timestamp()), int(now().timestamp()))
+            if start < now():
+                return "invalid"
             try:
                 store.create(uid, calendar.to_ical())
             except Exception:
