@@ -14,7 +14,7 @@ from unittest.mock import patch
 from werkzeug.security import generate_password_hash
 
 from sondercall.settings import Settings
-from sondercall.storage import Maintenance, admission, backup, db, lock, migrate
+from sondercall.storage import MANUAL_MAINTENANCE, Maintenance, admission, backup, db, lock, migrate
 from sondercall.updater import UpdateError, Worker, atomic_json
 from sondercall.web import create_app
 
@@ -127,6 +127,31 @@ class WebTests(unittest.TestCase):
         with db(self.settings.db) as connection:
             self.assertEqual([row["action"] for row in connection.execute("SELECT * FROM jobs")], ["install"])
         self.assertEqual(self.settings.repository, "https://github.com/example/fixture.git")
+
+    def test_manual_maintenance_blocks_writes_and_allows_login_to_resume(self):
+        self.assertEqual(self.client.post("/maintenance").status_code, 401)
+        csrf = self.login()
+        self.assertEqual(self.client.post("/maintenance", data={"action": "enable"}).status_code, 403)
+        enable = {"csrf": csrf, "action": "enable"}
+        marker = self.settings.state / MANUAL_MAINTENANCE
+        with admission(self.settings, "calls"):
+            response = self.client.post("/maintenance", data=enable, follow_redirects=True)
+            self.assertIn("Es läuft noch ein Anruf", response.get_data(as_text=True))
+            self.assertFalse(marker.exists())
+        self.assertEqual(self.client.post("/maintenance", data=enable).status_code, 303)
+        self.assertTrue(marker.exists())
+        self.assertIn(b"Wartungsmodus aktiv", self.client.get("/status").data)
+        for endpoint in ("/numbers", "/settings", "/status", "/update"):
+            self.assertEqual(self.client.post(endpoint, data={"csrf": csrf, "action": "install"}).status_code, 503)
+        for name in ("calls", "admin"):
+            with self.assertRaises(Maintenance), admission(self.settings, name):
+                pass
+        self.client.post("/logout", data={"csrf": csrf})
+        csrf = self.login()
+        self.assertEqual(self.client.post("/maintenance", data={"csrf": csrf, "action": "disable"}).status_code, 303)
+        self.assertFalse(marker.exists())
+        with admission(self.settings, "calls"):
+            pass
 
 
 class LocalWorker(Worker):
@@ -295,6 +320,16 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.worker.current().name, self.previous)
         with admission(self.s, "calls"):
             pass
+
+    def test_manual_maintenance_pauses_queued_updates(self):
+        self.enqueue("check")
+        marker = self.s.state / MANUAL_MAINTENANCE
+        marker.touch()
+        self.assertFalse(self.worker.process())
+        self.assertEqual(self.phase(), "Warteschlange")
+        marker.unlink()
+        self.assertTrue(self.worker.process())
+        self.assertEqual(self.phase(), "Bereits aktuell")
 
     def test_remote_dependency_and_test_failures(self):
         original = self.s.repository

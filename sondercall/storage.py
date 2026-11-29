@@ -74,12 +74,18 @@ class Maintenance(Exception):
     pass
 
 
+MANUAL_MAINTENANCE = "maintenance-manual"
+
+
 @contextmanager
-def admission(settings, name):
+def admission(settings, name, *, allow_manual=False):
     try:
         with lock(settings.state, name, shared=True, blocking=False):
             with lock(settings.state, "gate", shared=True, blocking=False):
-                if any((settings.state / item).exists() for item in ("maintenance", "recovery.json")):
+                markers = ("maintenance", "recovery.json")
+                if not allow_manual:
+                    markers += (MANUAL_MAINTENANCE,)
+                if any((settings.state / item).exists() for item in markers):
                     raise Maintenance
             yield
     except BlockingIOError as error:

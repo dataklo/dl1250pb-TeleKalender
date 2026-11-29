@@ -97,6 +97,8 @@ Nach der Anmeldung **Status** öffnen. Die Übersicht zeigt Webzugang, Datenbank
 
 Bei SMTP-Fehlern unterscheidet die Verbindungsprüfung unter anderem DNS, Verbindungsaufbau, TLS-Zertifikat und Anmeldung. Nach einer Korrektur verarbeitet der Mail-Zeitgeber ausstehende Nachrichten zum nächsten geplanten Versuch.
 
+Unter **Status → Wartungsmodus aktivieren** pausieren Telefonbuchungen, Mailversand, Änderungen und Webupdates. Anrufende hören eine Wartungsansage. Beim Einschalten müssen laufende Anrufe und Vorgänge beendet sein. Anmeldung und Status bleiben erreichbar. Mit **Wartungsmodus beenden** setzt der Betrieb wieder ein.
+
 ## Nextcloud und SMTP
 
 Die Angaben unter **Einstellungen** in den Abschnitten **Nextcloud**, **SMTP** und **Betrieb** ergänzen. Vorhandene Werte aus `/etc/sondercall/config.toml` dienen als Ausgangspunkt. Im Web gespeicherte Werte haben Vorrang.
@@ -173,7 +175,7 @@ Die Kollisionsprüfung und das Schreiben erfolgen unter einer prozesssicheren Sp
 
 ### Ansagen
 
-Piper erzeugt die deutschen Ansagen mit dem Thorsten-Medium-Modell lokal auf dem Server. Der Installer lädt und prüft das Modell. Für eine bestehende Installation den [Installer per PuTTY](#installation-per-putty) erneut ausführen, um das Modell einzurichten. Fehlt das Modell oder schlägt Piper fehl, übernimmt eSpeak NG. SoX konvertiert die Ansagen in Mono-WAV mit 8000 Hz und 16 Bit. Eigene Aufnahmen haben Vorrang. Sie liegen im geschützten Verzeichnis /var/lib/sondercall-audio/recorded/. Dateiname ist SHA-256 des exakten UTF-8-Texts ohne abschließenden Zeilenumbruch. [Piper](https://github.com/OHF-Voice/piper1-gpl) · [Thorsten-Voice](https://github.com/thorstenMueller/Thorsten-Voice) · [Modellarchiv](https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models)
+Piper erzeugt die deutschen Ansagen mit dem Thorsten-Medium-Modell lokal auf dem Server. Der Installer richtet die Stimme nach dem Anwendungsupdate in einer eigenen Umgebung ein. Fehlt die Stimme oder schlägt Piper fehl, übernimmt eSpeak NG. Falls die Stimme getrennt nachinstalliert werden soll, als root im Checkout `bash deploy/install-voice.sh` ausführen. Unter **Status → Telefonstimme** steht, ob das Modell und die Laufzeit eingerichtet sind. SoX konvertiert die Ansagen in Mono-WAV mit 8000 Hz und 16 Bit. Eigene Aufnahmen haben Vorrang. Sie liegen im geschützten Verzeichnis /var/lib/sondercall-audio/recorded/. Dateiname ist SHA-256 des exakten UTF-8-Texts ohne abschließenden Zeilenumbruch. [Piper](https://github.com/OHF-Voice/piper1-gpl) · [Thorsten-Voice](https://github.com/thorstenMueller/Thorsten-Voice) · [Modellarchiv](https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models)
 
 ~~~sh
 phrase='Die Reservierung ist gerade wegen Wartungsarbeiten nicht verfügbar. Bitte rufe später erneut an.'

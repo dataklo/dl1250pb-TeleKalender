@@ -15,9 +15,9 @@ from .operator_settings import parse_preferences, store_preferences
 from .settings import Settings, callsign
 from .sip_configuration import read_request as read_sip_request, read_result as read_sip_result, save_request as save_sip_request
 from .sip_status import read_status as sip_status
-from .storage import Maintenance, admission, db, lock, normalize
+from .storage import MANUAL_MAINTENANCE, Maintenance, admission, db, lock, normalize
 from .system_status import configured, connections, mail_counts, services
-from .voice import MODEL
+from .voice import piper_installed
 
 
 def create_app(settings=None):
@@ -50,6 +50,8 @@ def create_app(settings=None):
         return g.operator_settings
 
     app.jinja_env.globals["csrf"] = csrf
+    manual_maintenance = settings.state / MANUAL_MAINTENANCE
+    app.jinja_env.globals["maintenance_enabled"] = manual_maintenance.exists
 
     @app.before_request
     def protect():
@@ -90,7 +92,7 @@ def create_app(settings=None):
     def login():
         if request.method == "POST":
             now = int(time.time())
-            with admission(settings, "admin"), db(settings.db) as connection:
+            with admission(settings, "admin", allow_manual=True), db(settings.db) as connection:
                 connection.execute("DELETE FROM attempts WHERE time < ?", (now - 300,))
                 if connection.execute("SELECT count(*) FROM attempts").fetchone()[0] >= 8:
                     return render_template("login.html", error="Zu viele Versuche. Bitte warte einige Minuten."), 429
@@ -142,14 +144,14 @@ def create_app(settings=None):
             failure["at"] = datetime.fromtimestamp(failure["at"], active.tz).strftime("%d.%m.%Y %H:%M:%S %Z")
         return render_template("status.html", services=services(), sip=sip_status(),
                                mail=mail_counts(settings), setup=configured(active), calendar_failure=failure,
-                               piper_model=MODEL.is_file() and MODEL.with_suffix(".onnx.json").is_file(),
+                               piper_model=piper_installed(),
                                checked=session.get("status_check"), commit=commit, version=version)
 
     @app.post("/status")
     def check_status():
         active = current_settings()
         try:
-            with lock(settings.state, "status-probe", blocking=False):
+            with admission(settings, "admin"), lock(settings.state, "status-probe", blocking=False):
                 results = connections(active)
                 session["status_check"] = {
                     "at": datetime.now(active.tz).strftime("%d.%m.%Y %H:%M:%S %Z"),
@@ -157,6 +159,26 @@ def create_app(settings=None):
                 }
         except BlockingIOError:
             flash("Es läuft bereits eine Verbindungsprüfung.")
+        return redirect(url_for("status"), code=303)
+
+    @app.post("/maintenance")
+    def set_maintenance():
+        action = request.form.get("action")
+        if action not in ("enable", "disable"):
+            abort(400)
+        try:
+            with lock(settings.state, "update", blocking=False), lock(settings.state, "gate", blocking=False):
+                if any((settings.state / name).exists() for name in ("maintenance", "recovery.json")):
+                    raise Maintenance
+                if action == "enable":
+                    with lock(settings.state, "calls", blocking=False), lock(settings.state, "admin", blocking=False):
+                        manual_maintenance.touch(exist_ok=True)
+                    flash("Wartungsmodus aktiviert.")
+                else:
+                    manual_maintenance.unlink(missing_ok=True)
+                    flash("Wartungsmodus beendet.")
+        except BlockingIOError:
+            flash("Es läuft noch ein Anruf oder ein Vorgang. Bitte versuche es danach erneut.")
         return redirect(url_for("status"), code=303)
 
     @app.get("/settings")

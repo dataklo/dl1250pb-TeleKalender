@@ -13,7 +13,7 @@ import urllib.request
 from pathlib import Path
 
 from .settings import Settings
-from .storage import backup, db, lock
+from .storage import MANUAL_MAINTENANCE, backup, db, lock
 
 SHA = re.compile(r"[0-9a-f]{40}")
 REMOTE = re.compile(r"(?:https://github\.com/|git@github\.com:)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -253,6 +253,8 @@ class Worker:
                     self.status(record["job"], "Rückfall fehlgeschlagen", done=True,
                                 detail="Buchungen und Änderungen sind gesperrt. Slot im Betriebsprotokoll prüfen.")
                 return True
+            if (self.s.state / MANUAL_MAINTENANCE).exists():
+                return False
             with db(self.s.db) as connection:
                 job = connection.execute("SELECT * FROM jobs WHERE finished IS NULL").fetchone()
             if not job:

@@ -8,14 +8,21 @@ import wave
 from pathlib import Path
 
 MODEL = Path("/usr/local/share/sondercall/voice/de_DE-thorsten-medium.onnx")
+PIPER_PYTHON = MODEL.parent / "runtime/bin/python"
 TIMEOUT = 10
 
 
+def piper_installed(model=MODEL, python=PIPER_PYTHON):
+    return (model.is_file() and model.with_suffix(".onnx.json").is_file()
+            and python.is_file() and (python.parent.parent / "READY").is_file())
+
+
 class PromptVoice:
-    def __init__(self, model=MODEL):
+    def __init__(self, model=MODEL, python=PIPER_PYTHON):
         self.model = model
+        self.python = python
         self.process = None
-        self.use_piper = model.is_file() and model.with_suffix(".onnx.json").is_file()
+        self.use_piper = piper_installed(model, python)
 
     def close(self):
         if self.process is not None:
@@ -33,7 +40,7 @@ class PromptVoice:
             raise ValueError("Piper request is too large.")
         if self.process is None:
             self.process = subprocess.Popen(
-                [sys.executable, "-m", "sondercall.voice", str(self.model)],
+                [str(self.python), str(Path(__file__).resolve()), str(self.model)],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 bufsize=0,
             )

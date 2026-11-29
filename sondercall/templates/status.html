@@ -10,9 +10,17 @@
     {% endfor %}
       <div><dt>SQLite-Datenbank</dt><dd>Lesbar</dd></div>
       <div><dt>SIP-Registrierung</dt><dd>{{ sip[0] }}<small>{{ sip[1] }}</small></dd></div>
-      <div><dt>Telefonstimme</dt><dd>{{ 'Piper-Modell Thorsten installiert' if piper_model else 'eSpeak · Piper-Modell fehlt' }}</dd></div>
+      <div><dt>Telefonstimme</dt><dd>{{ 'Piper-Modell Thorsten installiert' if piper_model else 'eSpeak · Piper fehlt oder ist unvollständig' }}</dd></div>
     </dl>
     <p><small>Installiert: {{ version }} · <code>{{ commit }}</code></small></p>
+    <form method="post" action="{{ url_for('set_maintenance') }}">
+      <input type="hidden" name="csrf" value="{{ csrf() }}">
+      {% if maintenance_enabled() %}
+        <button name="action" value="disable">Wartungsmodus beenden</button>
+      {% else %}
+        <button name="action" value="enable">Wartungsmodus aktivieren</button>
+      {% endif %}
+    </form>
   </section>
   <aside>
     <section aria-labelledby="connections">
@@ -39,7 +47,7 @@
       {% endif %}
       <form method="post" action="{{ url_for('check_status') }}">
         <input type="hidden" name="csrf" value="{{ csrf() }}">
-        <button type="submit">Verbindungen prüfen</button>
+        <button type="submit"{% if maintenance_enabled() %} disabled{% endif %}>Verbindungen prüfen</button>
       </form>
       <p><small>Die Prüfung legt keinen Termin an und versendet keine E-Mail.</small></p>
     </section>

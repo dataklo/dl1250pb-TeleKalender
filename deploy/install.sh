@@ -27,9 +27,6 @@ flock -n "$installer_lock" || fail 'Es läuft bereits eine Installation.'
 apt-get update
 apt-get install -y git python3 python3-venv sudo ca-certificates curl openssl espeak-ng sox openssh-client nginx bzip2 libgomp1
 "$src/deploy/install-asterisk.sh"
-if ! "$src/deploy/install-voice.sh"; then
-    printf '%s\n' 'Die Piper-Stimme konnte nicht installiert werden. Bis zur Installation verwendet das Telefonmenü eSpeak.' >&2
-fi
 getent group sondercall >/dev/null || groupadd --system sondercall
 getent group asterisk >/dev/null || groupadd --system asterisk
 id asterisk >/dev/null 2>&1 || useradd --system --gid asterisk --home-dir /var/lib/asterisk --shell /usr/sbin/nologin asterisk
@@ -116,7 +113,7 @@ if [[ ! -f $release/COMMIT ]]; then
     git archive "$commit" | runuser -u sondercall-update -- tar -xf - -C "$release"
     runuser -u sondercall-update -- python3 -m venv "$release/.venv"
     runuser -u sondercall-update -- "$release/.venv/bin/python" -m pip install \
-        --no-input --no-cache-dir --only-binary=:all: -r "$release/requirements.txt"
+        --no-input --no-cache-dir --no-compile --progress-bar off --only-binary=:all: -r "$release/requirements.txt"
     (
         cd "$release"
         runuser -u sondercall-update -- .venv/bin/python -m unittest discover -s tests
@@ -352,4 +349,8 @@ else
     systemctl enable --now "${units[@]}"
     "$src/deploy/install-http-proxy.sh"
     printf 'Installiert: %s\nSIP in der Webverwaltung unter Einstellungen einrichten.\n' "$commit"
+fi
+
+if ! "$src/deploy/install-voice.sh"; then
+    printf '%s\n' 'Der Telefonkalender ist installiert. Die Piper-Stimme konnte nicht eingerichtet werden. Das Telefonmenü verwendet bei Bedarf eSpeak.' >&2
 fi

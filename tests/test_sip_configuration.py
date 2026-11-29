@@ -199,6 +199,11 @@ class TestSipConfiguration(unittest.TestCase):
             self.apply()
             self.assertIsNone(sip.read_result(self.result / sip.RESULT))
             self.assertEqual(self.service.actions, [])
+        marker = self.state / "maintenance-manual"
+        marker.touch()
+        self.apply()
+        self.assertEqual(self.service.actions, [])
+        marker.unlink()
         self.apply()
         self.assertEqual(self.service.actions, ["restart", "enable"])
         sip.save_request(self.state, CONFIG)

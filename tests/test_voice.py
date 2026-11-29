@@ -19,23 +19,28 @@ class VoiceTests(unittest.TestCase):
         self.folder = Path(folder.name)
         self.model = self.folder / "voice.onnx"
         self.target = self.folder / "prompt.wav"
+        self.python = self.folder / "runtime/bin/python"
+        self.python.parent.mkdir(parents=True)
+        self.python.touch()
 
     def provision_model(self):
         self.model.touch()
         self.model.with_suffix(".onnx.json").touch()
+        (self.python.parent.parent / "READY").touch()
 
     def test_reuses_piper_worker_and_reaps_it_at_end_of_call(self):
         self.provision_model()
         (self.folder / "piper.wav").write_bytes(b"piper-audio")
         process = Mock()
         process.stdout.read.return_value = b"1"
-        voice = PromptVoice(self.model)
+        voice = PromptVoice(self.model, self.python)
         with patch("sondercall.voice.subprocess.Popen", return_value=process) as start, \
                 patch("sondercall.voice.select.select", return_value=([process.stdout], [], [])), \
                 patch("sondercall.voice.convert") as normalize:
             voice.render("Erste Ansage", self.target)
             voice.render("Zweite Ansage", self.target)
         start.assert_called_once()
+        self.assertEqual(start.call_args.args[0][0], str(self.python))
         self.assertNotIn("Erste Ansage", start.call_args.args[0])
         self.assertEqual(start.call_args.kwargs["stderr"], subprocess.DEVNULL)
         texts = [json.loads(item.args[0])[0] for item in process.stdin.write.call_args_list]
@@ -48,7 +53,7 @@ class VoiceTests(unittest.TestCase):
 
     def test_uses_local_espeak_after_a_piper_timeout(self):
         self.provision_model()
-        voice = PromptVoice(self.model)
+        voice = PromptVoice(self.model, self.python)
         process = Mock()
         with patch("sondercall.voice.subprocess.Popen", return_value=process) as start, \
                 patch("sondercall.voice.select.select", return_value=([], [], [])), \
@@ -63,8 +68,10 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["input"], b"Noch eine Ansage")
         self.assertEqual(normalize.call_count, 2)
 
-    def test_missing_model_keeps_local_espeak(self):
-        voice = PromptVoice(self.model)
+    def test_unfinished_piper_installation_keeps_local_espeak(self):
+        self.provision_model()
+        (self.python.parent.parent / "READY").unlink()
+        voice = PromptVoice(self.model, self.python)
         with patch("sondercall.voice.subprocess.Popen") as start, \
                 patch("sondercall.voice.subprocess.run", return_value=SimpleNamespace(stdout=b"espeak-audio")), \
                 patch("sondercall.voice.convert") as normalize:
