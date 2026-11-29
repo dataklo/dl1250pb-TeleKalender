@@ -157,7 +157,7 @@ Registrierung, eingehenden Kontext, Caller-ID, Sprache und DTMF einzeln testen. 
 
 1. Von der hinterlegten Nummer anrufen. Die Begrüßung nennt das erkannte persönliche Rufzeichen. `9` startet eine neue Aktivierung, `0` beendet den Anruf. Änderungen und Löschungen per E-Mail an qso@dl1250pb.de. DL1250PB darf erst genutzt werden, wenn die Bestätigung per E-Mail eingetroffen ist.
 2. Startdatum `TTMMJJ`, Startzeit `HHMM`, Enddatum `TTMMJJ`, Endzeit `HHMM` wählen. `JJ` bedeutet `20JJ`. Bei vollständiger Ziffernzahl ist keine Raute nötig. Vergangene Zeitpunkte und doppelte oder fehlende Stunden beim Zeitwechsel werden abgelehnt. Mehrtägige Buchungen und Jahreswechsel sind möglich.
-3. Optional Band und Betriebsart jeweils zweistellig wählen. `#` überspringt die jeweilige Angabe. Nach einer Kombination fügt `1` eine weitere hinzu, `#` führt zur Zusammenfassung.
+3. Optional das Band zweistellig und die Betriebsart einstellig wählen. `#` überspringt die jeweilige Angabe. Nach einer Kombination fügt `1` eine weitere hinzu, `#` führt zur Zusammenfassung.
 
    | Band | Code | Band | Code |
    | --- | --- | --- | --- |
@@ -168,7 +168,7 @@ Registrierung, eingehenden Kontext, Caller-ID, Sprache und DTMF einzeln testen. 
    | 40 m | 40 | 60 m | 60 |
    | 80 m | 80 | QO100 | 99 |
 
-   Betriebsarten: `01` SSB, `02` CW, `03` FM, `04` FT8, `05` FT4, `06` sonstige digitale Betriebsarten (`DIGI` im Kalender), `07` SAT.
+   Betriebsarten `1` SSB, `2` CW, `3` FM, `4` FT8, `5` FT4, `6` sonstige digitale Betriebsarten (`DIGI` im Kalender), `7` SAT.
 4. `1` bestätigt verbindlich, `2` wiederholt die Eingabe, `0` bricht ab.
 
 Die Kollisionsprüfung und das Schreiben erfolgen unter einer prozesssicheren Sperre, erst nach `1`. Vor dem Schreiben werden Freigabe und Uhrzeit erneut geprüft. Nicht lesbare Kalendereinträge verhindern eine neue Buchung. Absagen und leere Intervalle blockieren nicht. Eine lokale Sperre auf einer einzelnen aktiven Instanz kann manuelle CalDAV-Schreibzugriffe anderer Nutzer nicht koordinieren. Weitere Nutzer deshalb auf Leserechte beschränken. Manuelles Bearbeiten erfordert eine abgestimmte Wartungssperre und abgelaufene Gespräche.

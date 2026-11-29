@@ -25,8 +25,8 @@ ALPHABET = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ", (
 ALPHABET["/"] = "Schrägstrich"
 BANDS = {"07": "70cm", "02": "2m",
          **{str(n): f"{n}m" for n in (10, 12, 15, 17, 20, 30, 40, 60, 80)}, "99": "QO100"}
-MODES = {"01": "ssb", "02": "cw", "03": "fm", "04": "ft8", "05": "ft4",
-         "06": "digi", "07": "SAT"}
+MODES = {"1": "ssb", "2": "cw", "3": "fm", "4": "ft8", "5": "ft4",
+         "6": "digi", "7": "SAT"}
 
 
 def spoken_option(value):
@@ -49,9 +49,10 @@ def selection(digits, codes):
     return codes[digits]
 
 
-def menu(label, codes):
+def menu(label, codes, digits):
     options = ". ".join(f"{' '.join(code)} für {spoken_option(value)}" for code, value in codes.items())
-    return f"Möchtest du {label} eintragen? Gib zwei Ziffern ein. Raute zum Überspringen. {options}."
+    instruction = "Gib eine Ziffer ein." if digits == 1 else "Gib zwei Ziffern ein."
+    return f"Möchtest du {label} eintragen? {instruction} Raute zum Überspringen. {options}."
 
 
 class Hangup(Exception):
@@ -145,6 +146,10 @@ def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now
                 phone.say(str(error))
         raise Hangup
 
+    def option(label, codes):
+        digits = len(next(iter(codes)))
+        return field(menu(label, codes, digits), digits, lambda value: selection(value, codes), skip=True)
+
     def clock(day, digits, minimum, message, inclusive=False):
         value = parse_time(day, digits, settings.tz)
         if value < minimum or (value == minimum and not inclusive):
@@ -215,8 +220,8 @@ def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now
                             lambda digits: clock(last, digits, start, "Das Ende muss nach dem Beginn liegen."))
                 details = []
                 while True:
-                    band = field(menu("das Band", BANDS), 2, lambda digits: selection(digits, BANDS), skip=True)
-                    mode = field(menu("die Betriebsart", MODES), 2, lambda digits: selection(digits, MODES), skip=True)
+                    band = option("das Band", BANDS)
+                    mode = option("die Betriebsart", MODES)
                     if not band and not mode:
                         break
                     pair = ", ".join(value for value in (band, mode) if value)

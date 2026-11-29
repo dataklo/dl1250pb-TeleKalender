@@ -238,7 +238,8 @@ class CoreTests(unittest.TestCase):
 
     def test_hangup_restart_choices_and_whitelist_changes(self):
         times = ["", "310228", "041228", "1660", "1400", "051228", "1600"]
-        options = ["80", "01", "1", "99", "07", "1", "10", "06", "1", "20", "04", "1", "40", "05", "#"]
+        options = ["80", "1", "1", "99", "7", "1", "10", "6", "1", "20", "4", "1", "40", "5", "1",
+                   "02", "2", "1", "07", "3", "#"]
         good = ["041228", "1400", "051228", "1600", "#", "#"]
         received = Mock(return_value="success")
         for end in ("0", None):
@@ -261,7 +262,9 @@ class CoreTests(unittest.TestCase):
         conversation(phone, self.settings, NUMBERS[0], reserve=received, now=lambda: NOW)
         received.assert_called_once()
         self.assertEqual(received.call_args.kwargs["details"],
-                         ("80m, ssb", "QO100, SAT", "10m, digi", "20m, ft8", "40m, ft4"))
+                         ("80m, ssb", "QO100, SAT", "10m, digi", "20m, ft8", "40m, ft4", "2m, cw", "70cm, fm"))
+        self.assertTrue(any("das Band eintragen? Gib zwei Ziffern ein" in line for line in phone.spoken))
+        self.assertTrue(any("die Betriebsart eintragen? Gib eine Ziffer ein" in line for line in phone.spoken))
         self.assertTrue(any("Sonstige digitale Betriebsarten" in line for line in phone.spoken))
         self.assertTrue(any("abgelaufen" in line for line in phone.spoken))
         self.assertTrue(any("Uhrzeit gibt es nicht" in line for line in phone.spoken))
