@@ -144,7 +144,7 @@ class Worker:
                         if not (item.isfile() or item.isdir()):
                             raise UpdateError("Release enthält nicht unterstützte Dateitypen.")
                     tar.extractall(release, filter="data")
-            protected = ("sondercall/updater.py", "sondercall/sip_status.py")
+            protected = ("sondercall/updater.py", "sondercall/sip_status.py", "sondercall/sip_configuration.py")
             if (not tree_equal(release / "deploy", previous / "deploy")
                     or any(not (release / path).is_file() or not (previous / path).is_file()
                            or not filecmp.cmp(release / path, previous / path, shallow=False)
@@ -283,9 +283,11 @@ class Worker:
 
 
 def main():
-    worker = Worker(Settings.load())
+    settings = Settings.load(effective=False)
+    worker = Worker(settings)
     while True:
         try:
+            worker.s = settings.effective()
             worker.process()
         except BlockingIOError:
             pass

@@ -1,6 +1,6 @@
 import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -49,8 +49,12 @@ class Settings:
     def db(self):
         return self.state / "state.sqlite3"
 
+    def effective(self):
+        from .operator_settings import load_preferences
+        return replace(self, **load_preferences(self.db))
+
     @classmethod
-    def load(cls, path="/etc/sondercall/config.toml"):
+    def load(cls, path="/etc/sondercall/config.toml", *, effective=True):
         with open(path, "rb") as stream:
             settings = cls(**tomllib.load(stream))
         for key in ("state", "root", "backups", "sounds"):
@@ -64,4 +68,4 @@ class Settings:
         ZoneInfo(settings.zone)
         if settings.seconds < 1 or settings.attempts < 1 or settings.drain_seconds < 1:
             raise ValueError("Zeitlimits und Versuche müssen positiv sein.")
-        return settings
+        return settings.effective() if effective else settings

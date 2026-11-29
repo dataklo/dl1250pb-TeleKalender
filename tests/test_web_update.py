@@ -317,7 +317,9 @@ class UpdateTests(unittest.TestCase):
         self.unchanged()
 
     def test_failed_migration_wrong_commit_and_failed_start_roll_back(self):
-        migration = self.repo / "sondercall/migrations/003.sql"
+        migrations = self.repo / "sondercall/migrations"
+        next_version = max(int(path.stem) for path in migrations.glob("*.sql")) + 1
+        migration = migrations / f"{next_version:03}.sql"
         migration.write_text("UPDATE numbers SET active=9;\n")
         self.commit()
         self.enqueue()

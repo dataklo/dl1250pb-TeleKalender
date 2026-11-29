@@ -1,0 +1,166 @@
+{% extends 'base.html' %}
+
+{% macro setup_fields(section) %}
+  <input type="hidden" name="csrf" value="{{ csrf() }}">
+  <input type="hidden" name="section" value="{{ section }}">
+{% endmacro %}
+
+{% macro saved_password(name, label, present, required=false) %}
+  <label for="{{ name }}">{{ label }}
+    <input id="{{ name }}" name="{{ name }}" type="password" autocomplete="new-password"
+      {% if present %}placeholder="Gespeichert" aria-describedby="{{ name }}-help"{% elif required %}required{% endif %}>
+  </label>
+  {% if present %}<small id="{{ name }}-help" class="field-help">Leer lassen, um das gespeicherte Passwort zu behalten.</small>{% endif %}
+{% endmacro %}
+
+{% block content %}
+<h1>Einstellungen</h1>
+<div class="settings-layout">
+  <form class="settings-card" method="post" action="{{ url_for('save_settings') }}">
+    {{ setup_fields('sip') }}
+    <fieldset>
+      <legend>SIP</legend>
+      {% if sip_state %}<p class="notice" role="status">{{ sip_state }}</p>{% endif %}
+      <div class="settings-fields">
+        <label for="sip_registrar">Registrar
+          <input id="sip_registrar" name="sip_registrar" value="{{ sip.get('registrar', '') }}" placeholder="sipgate.de" autocapitalize="off" spellcheck="false" required>
+        </label>
+        <label for="sip_transport">Transport
+          <select id="sip_transport" name="sip_transport">
+            {% for transport in ('udp', 'tcp', 'tls') %}
+              <option value="{{ transport }}"{% if sip.get('transport', 'udp') == transport %} selected{% endif %}>{{ transport|upper }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+      <label for="sip_username">SIP-Anmelde-ID
+        <input id="sip_username" name="sip_username" value="{{ sip.get('username', '') }}" autocapitalize="off" spellcheck="false" required>
+      </label>
+      {{ saved_password('sip_password', 'SIP-Passwort', saved_secrets.sip, required=true) }}
+      <label for="sip_networks">Signalisierungsadressen des SIP-Anbieters
+        {% set networks = sip.get('networks', '') %}
+        <textarea id="sip_networks" name="sip_networks" rows="3" placeholder="sipgate.de" autocapitalize="off" spellcheck="false" aria-describedby="sip-networks-help" required>{{ networks if networks is string else networks|join('\n') }}</textarea>
+      </label>
+      <small id="sip-networks-help" class="field-help">Offizielle Hostnamen, IP-Adressen oder Netze des Anbieters, jeweils in einer eigenen Zeile.</small>
+      {% set custom_identity = sip.get('identity') and sip.identity != sip.get('username') %}
+      <details{% if custom_identity or sip.get('proxy') or sip.get('did') or sip.get('local_net') or sip.get('external_address') %} open{% endif %}>
+        <summary>Erweiterte SIP-Einstellungen</summary>
+        <div class="settings-fields">
+          <label for="sip_identity">SIP-Identität
+            <input id="sip_identity" name="sip_identity" value="{{ sip.identity if custom_identity else '' }}" placeholder="Wie SIP-Anmelde-ID" autocapitalize="off" spellcheck="false">
+          </label>
+          <label for="sip_proxy">Ausgehender Proxy
+            <input id="sip_proxy" name="sip_proxy" value="{{ sip.get('proxy', '') }}" autocapitalize="off" spellcheck="false">
+          </label>
+          <label for="sip_did">Eingehende Zielrufnummer
+            <input id="sip_did" name="sip_did" type="tel" value="{{ sip.get('did', '') }}">
+          </label>
+          <label for="sip_local_net">Lokales Netz
+            <input id="sip_local_net" name="sip_local_net" value="{{ sip.get('local_net', '')|replace('\n', ', ') }}" placeholder="192.168.1.0/24" spellcheck="false">
+          </label>
+          <label for="sip_external_address">Externe Adresse
+            <input id="sip_external_address" name="sip_external_address" value="{{ sip.get('external_address', '') }}" autocapitalize="off" spellcheck="false">
+          </label>
+        </div>
+      </details>
+    </fieldset>
+    <button>SIP-Konfiguration speichern</button>
+  </form>
+
+  <form class="settings-card" method="post" action="{{ url_for('save_settings') }}">
+    {{ setup_fields('connections') }}
+    <fieldset>
+      <legend>Nextcloud</legend>
+      <label for="calendar">CalDAV-Adresse des Kalenders
+        <input id="calendar" name="calendar" type="url" value="{{ settings.calendar }}" placeholder="https://cloud.beispiel.de/remote.php/dav/calendars/…" spellcheck="false">
+      </label>
+      <label for="username">Nextcloud-Benutzername
+        <input id="username" name="username" value="{{ settings.username }}" autocapitalize="off" spellcheck="false">
+      </label>
+      {{ saved_password('password', 'Nextcloud-App-Passwort', saved_secrets.calendar) }}
+      {% if saved_secrets.calendar %}
+        <label class="settings-checkbox"><input type="checkbox" name="clear_calendar_password" value="1"> Gespeichertes Nextcloud-App-Passwort löschen</label>
+      {% endif %}
+      <label for="calendar_web">Öffentliche Kalenderadresse
+        <input id="calendar_web" name="calendar_web" type="url" value="{{ settings.calendar_web }}" spellcheck="false">
+      </label>
+    </fieldset>
+    <fieldset>
+      <legend>SMTP</legend>
+      <div class="settings-fields">
+        <label for="smtp_host">SMTP-Server
+          <input id="smtp_host" name="smtp_host" value="{{ settings.smtp_host }}" placeholder="smtp.beispiel.de" autocapitalize="off" spellcheck="false">
+        </label>
+        <label for="smtp_port">SMTP-Port
+          <input id="smtp_port" name="smtp_port" type="number" min="1" max="65535" value="{{ settings.smtp_port }}" required>
+        </label>
+      </div>
+      <label for="smtp_user">SMTP-Benutzername
+        <input id="smtp_user" name="smtp_user" value="{{ settings.smtp_user }}" autocapitalize="off" spellcheck="false">
+      </label>
+      {{ saved_password('smtp_password', 'SMTP-Passwort', saved_secrets.smtp) }}
+      {% if saved_secrets.smtp %}
+        <label class="settings-checkbox"><input type="checkbox" name="clear_smtp_password" value="1"> Gespeichertes SMTP-Passwort löschen</label>
+      {% endif %}
+      <label for="smtp_from">Absenderadresse
+        <input id="smtp_from" name="smtp_from" type="email" value="{{ settings.smtp_from }}">
+      </label>
+    </fieldset>
+    <button>Nextcloud und SMTP speichern</button>
+  </form>
+
+  <form class="settings-card" method="post" action="{{ url_for('save_settings') }}">
+    {{ setup_fields('operation') }}
+    <fieldset>
+      <legend>Betrieb</legend>
+      <div class="settings-fields">
+        <label for="special">Sonderrufzeichen
+          <input id="special" name="special" value="{{ settings.special }}" spellcheck="false" required>
+        </label>
+        <label for="zone">Zeitzone
+          <input id="zone" name="zone" value="{{ settings.zone }}" placeholder="Europe/Berlin" spellcheck="false" required>
+        </label>
+        <label for="country">Telefon-Ländervorwahl
+          <input id="country" name="country" type="tel" value="{{ settings.country }}" required>
+        </label>
+        <label for="seconds">Zeit pro Eingabe (Sekunden)
+          <input id="seconds" name="seconds" type="number" min="1" value="{{ settings.seconds }}" required>
+        </label>
+        <label for="attempts">Eingabeversuche
+          <input id="attempts" name="attempts" type="number" min="1" value="{{ settings.attempts }}" required>
+        </label>
+        <label for="drain_seconds">Wartezeit vor Updates (Sekunden)
+          <input id="drain_seconds" name="drain_seconds" type="number" min="1" value="{{ settings.drain_seconds }}" required>
+        </label>
+      </div>
+      <label for="contact">Kontaktadresse
+        <input id="contact" name="contact" type="email" value="{{ settings.contact }}">
+      </label>
+      <label for="calendar_mail">Zusätzlicher Empfänger für Bestätigungen
+        <input id="calendar_mail" name="calendar_mail" type="email" value="{{ settings.calendar_mail }}">
+      </label>
+      <label for="branch">Git-Branch für Updates
+        <input id="branch" name="branch" value="{{ settings.branch }}" autocapitalize="off" spellcheck="false" required>
+      </label>
+    </fieldset>
+    <button>Betriebseinstellungen speichern</button>
+  </form>
+
+  <form class="settings-card" method="post" action="{{ url_for('change_password') }}">
+    <input type="hidden" name="csrf" value="{{ csrf() }}">
+    <fieldset>
+      <legend>Betreiberpasswort</legend>
+      <label for="current_password">Aktuelles Passwort
+        <input id="current_password" name="current_password" type="password" autocomplete="current-password" required>
+      </label>
+      <label for="new_password">Neues Passwort
+        <input id="new_password" name="new_password" type="password" autocomplete="new-password" minlength="12" required>
+      </label>
+      <label for="confirm_password">Neues Passwort wiederholen
+        <input id="confirm_password" name="confirm_password" type="password" autocomplete="new-password" minlength="12" required>
+      </label>
+    </fieldset>
+    <button>Passwort ändern</button>
+  </form>
+</div>
+{% endblock %}

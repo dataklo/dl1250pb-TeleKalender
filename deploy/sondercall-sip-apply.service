@@ -1,0 +1,15 @@
+[Unit]
+Description=Geprüfte SIP-Konfiguration für Sondercall anwenden
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/sondercall/sip_configuration.py
+UMask=0007
+TimeoutStartSec=180
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/asterisk /etc/systemd/system /var/lib/sondercall /var/lib/sondercall-sip-config
+RestrictAddressFamilies=AF_UNIX

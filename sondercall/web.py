@@ -2,21 +2,24 @@ import hmac
 import secrets
 import sqlite3
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
-from werkzeug.security import check_password_hash
+from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from .notifications import email_address
+from .operator_settings import parse_preferences, store_preferences
 from .settings import Settings, callsign
+from .sip_configuration import read_request as read_sip_request, read_result as read_sip_result, save_request as save_sip_request
 from .sip_status import read_status as sip_status
 from .storage import Maintenance, admission, db, lock, normalize
 from .system_status import configured, connections, mail_counts, services
 
 
 def create_app(settings=None):
-    settings = settings or Settings.load()
+    settings = settings or Settings.load(effective=False)
     if len(settings.secret) < 32:
         raise ValueError("Lokalen Sitzungsschlüssel konfigurieren.")
     app = Flask(__name__)
@@ -38,6 +41,11 @@ def create_app(settings=None):
 
     def account_token(password_hash):
         return hmac.digest(settings.secret.encode(), password_hash.encode(), "sha256").hex()
+
+    def current_settings():
+        if "operator_settings" not in g:
+            g.operator_settings = settings.effective()
+        return g.operator_settings
 
     app.jinja_env.globals["csrf"] = csrf
 
@@ -72,7 +80,7 @@ def create_app(settings=None):
     @app.get("/health")
     def health():
         with db(settings.db) as connection:
-            for table in ("numbers", "admin", "jobs"):
+            for table in ("numbers", "admin", "jobs", "operator_settings"):
                 connection.execute(f"SELECT * FROM {table} LIMIT 1").fetchone()
         return {"commit": commit}
 
@@ -127,21 +135,87 @@ def create_app(settings=None):
     @app.get("/status")
     def status():
         return render_template("status.html", services=services(), sip=sip_status(),
-                               mail=mail_counts(settings), setup=configured(settings),
+                               mail=mail_counts(settings), setup=configured(current_settings()),
                                checked=session.get("status_check"), commit=commit, version=version)
 
     @app.post("/status")
     def check_status():
+        active = current_settings()
         try:
             with lock(settings.state, "status-probe", blocking=False):
-                results = connections(settings)
+                results = connections(active)
                 session["status_check"] = {
-                    "at": datetime.now(settings.tz).strftime("%d.%m.%Y %H:%M:%S %Z"),
+                    "at": datetime.now(active.tz).strftime("%d.%m.%Y %H:%M:%S %Z"),
                     "results": results,
                 }
         except BlockingIOError:
             flash("Es läuft bereits eine Verbindungsprüfung.")
         return redirect(url_for("status"), code=303)
+
+    @app.get("/settings")
+    def settings_page():
+        active = current_settings()
+        pending = read_sip_request(settings.state)
+        sip = dict(pending["config"]) if pending else {}
+        has_sip_password = bool(sip.pop("password", ""))
+        sip_state = ""
+        if pending:
+            result = read_sip_result()
+            if not result or result["revision"] != pending["revision"]:
+                sip_state = "Gespeichert. Asterisk wartet auf die Übernahme."
+            elif result["state"] == "applied":
+                sip_state = "SIP-Konfiguration übernommen. Die Registrierung steht unter Status."
+            else:
+                sip_state = "SIP-Konfiguration konnte nicht übernommen werden. Den Dienststatus prüfen."
+        return render_template(
+            "settings.html", settings=replace(active, secret="", password="", smtp_password=""),
+            sip=sip, sip_state=sip_state, saved_secrets={
+                "sip": has_sip_password, "calendar": bool(active.password), "smtp": bool(active.smtp_password),
+            },
+        )
+
+    @app.post("/settings")
+    def save_settings():
+        section = request.form.get("section")
+        with admission(settings, "admin"):
+            try:
+                if section == "sip":
+                    with lock(settings.state, "sip-request"):
+                        pending = read_sip_request(settings.state)
+                        values = {key.removeprefix("sip_"): value for key, value in request.form.items()
+                                  if key.startswith("sip_")}
+                        if not values.get("password") and pending:
+                            values["password"] = pending["config"]["password"]
+                        save_sip_request(settings.state, values)
+                    flash("SIP-Einstellungen gespeichert. Den Stand der Übernahme siehst du hier nach dem Neuladen.")
+                else:
+                    store_preferences(settings.db, parse_preferences(section, request.form))
+                    session.pop("status_check", None)
+                    flash("Einstellungen gespeichert.")
+            except ValueError as error:
+                flash(str(error))
+            except (OSError, sqlite3.Error):
+                flash("Die Einstellungen konnten nicht gespeichert werden.")
+        return redirect(url_for("settings_page"), code=303)
+
+    @app.post("/settings/password")
+    def change_password():
+        current = request.form.get("current_password", "")
+        new = request.form.get("new_password", "")
+        if not 12 <= len(new) <= 1024 or new != request.form.get("confirm_password"):
+            flash("Das neue Passwort muss mindestens 12 Zeichen haben und mit der Wiederholung übereinstimmen.")
+            return redirect(url_for("settings_page"), code=303)
+        with admission(settings, "admin"), db(settings.db) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute("SELECT password FROM admin WHERE id=1").fetchone()
+            if not row or not check_password_hash(row[0], current):
+                flash("Das bisherige Passwort ist falsch.")
+                return redirect(url_for("settings_page"), code=303)
+            connection.execute("UPDATE admin SET password=? WHERE id=1", (generate_password_hash(new),))
+            connection.execute("DELETE FROM attempts")
+        session.clear()
+        flash("Passwort geändert. Bitte erneut anmelden.")
+        return redirect(url_for("login"), code=303)
 
     @app.errorhandler(Maintenance)
     def maintenance(_):
@@ -154,7 +228,7 @@ def create_app(settings=None):
         with admission(settings, "admin"), lock(settings.state, "booking"), db(settings.db) as connection:
             try:
                 if operation == "save":
-                    number = normalize(request.form.get("number", ""), settings.country)
+                    number = normalize(request.form.get("number", ""), current_settings().country)
                     call = callsign(request.form.get("call", ""))
                     note = request.form.get("note", "").strip()
                     email = email_address(request.form.get("email", ""))

@@ -62,7 +62,8 @@ apt-get install -y git ca-certificates
 if [[ -e $checkout ]]; then
     [[ -d $checkout/.git ]] || fail "$checkout ist bereits belegt."
     actual=$(git -C "$checkout" rev-parse --verify 'HEAD^{commit}')
-    [[ $actual == "$commit" ]] || fail "$checkout enthält einen anderen Commit. Bei laufendem Betrieb den Update-Weg in der README nutzen."
+    [[ $actual == "$commit" ]] ||
+        fail "$checkout enthält einen anderen Commit. Zuerst dort git pull --ff-only origin main ausführen und das Einfügeskript neu erzeugen."
     [[ $(git -C "$checkout" remote get-url origin) == "$origin" ]] ||
         fail "$checkout ist mit einem anderen Git-Remote verknüpft."
 else
@@ -95,10 +96,10 @@ if [[ $ready != true ]]; then
 fi
 
 cd /opt/sondercall/current
-admin=$(.venv/bin/python - <<'PY'
+admin=$(/usr/bin/python3 -I - <<'PY'
 import sqlite3
 
-with sqlite3.connect("/var/lib/sondercall/state.sqlite3") as db:
+with sqlite3.connect("file:/var/lib/sondercall/state.sqlite3?mode=ro", uri=True) as db:
     print(db.execute("SELECT EXISTS (SELECT 1 FROM admin WHERE id = 1)").fetchone()[0])
 PY
 )
@@ -116,8 +117,8 @@ fi
 printf '\nWebverwaltung auf Port 80 für Commit %.12s geprüft.\n' "$commit"
 printf '%s\n' \
     'Im internen Netz im Browser http://CONTAINER-IP/ öffnen. Nach der Anmeldung zeigt Status die Betriebsbereitschaft.' \
-    'Lokale Konfiguration: /etc/sondercall/config.toml für Nextcloud und SMTP, /etc/asterisk/pjsip.conf für SIP.' \
-    'Asterisk erst nach der SIP-Konfiguration starten.' \
+    'Die Webverwaltung bietet unter Konfiguration Einstellungen für Nextcloud, SMTP und SIP.' \
+    'SIP, Nextcloud und SMTP in der Webverwaltung unter Einstellungen einrichten.' \
     "Erster Testanruf und Zugriff per SSH-Tunnel: $checkout/README.md"
 DL1250PB_INSTALL
 INSTALLER_FOOTER

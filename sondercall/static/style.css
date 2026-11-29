@@ -10,6 +10,7 @@ header {
 }
 header nav {
   display: flex;
+  flex-wrap: wrap;
   gap: .8rem;
 }
 header nav a {
@@ -34,4 +35,72 @@ header nav a[aria-current="page"] {
 }
 .status-list dt {
   font-weight: 650;
+}
+.settings-layout {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.2rem;
+  align-items: start;
+}
+.settings-card {
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  padding: 1.15rem;
+  background: white;
+}
+.settings-card fieldset {
+  border: 0;
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0 0 1rem;
+}
+.settings-card legend {
+  margin-bottom: .8rem;
+  padding: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+.settings-card details {
+  margin-top: .85rem;
+}
+.settings-card details[open] summary {
+  margin-bottom: .6rem;
+}
+.settings-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: .8rem;
+}
+.field-help {
+  margin: -.3rem 0 .65rem;
+}
+.settings-checkbox {
+  display: flex;
+  align-items: baseline;
+  gap: .4rem;
+}
+@media (max-width: 800px) {
+  .settings-layout {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 580px) {
+  header {
+    column-gap: .65rem;
+    row-gap: .6rem;
+  }
+  header nav {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+@media (max-width: 480px) {
+  .settings-fields {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 360px) {
+  header > span {
+    display: none;
+  }
 }

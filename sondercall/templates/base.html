@@ -6,6 +6,7 @@
 {% if session.get('auth') %}
 <nav aria-label="Verwaltung">
 <a href="{{ url_for('index') }}"{% if request.endpoint == 'index' %} aria-current="page"{% endif %}>Zuordnungen</a>
+<a href="{{ url_for('settings_page') }}"{% if request.endpoint == 'settings_page' %} aria-current="page"{% endif %}>Einstellungen</a>
 <a href="{{ url_for('status') }}"{% if request.endpoint == 'status' %} aria-current="page"{% endif %}>Status</a>
 </nav>
 <form action="{{ url_for('logout') }}" method="post"><input type="hidden" name="csrf" value="{{ csrf() }}"><button class="quiet">Abmelden</button></form>{% endif %}

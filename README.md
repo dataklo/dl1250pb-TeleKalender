@@ -4,7 +4,7 @@ Berechtigte Funkamateure reservieren DL1250PB per Telefon. Asterisk führt auf D
 
 **Für Anrufende:** Von einer freigegebenen Rufnummer anrufen, mit `9` eine Aktivierung beginnen und den Zeitraum am Ende mit `1` bestätigen. DL1250PB darf erst nach Eingang der Bestätigung per E-Mail genutzt werden. Änderungen und Stornierungen gehen an [qso@dl1250pb.de](mailto:qso@dl1250pb.de). [Öffentlicher Kalender](https://dl1250pb.de/#kalender)
 
-**Für die Einrichtung:** [Installation per PuTTY](#installation-per-putty) · [Betriebsstatus](#betriebsstatus-im-web) · [Nextcloud und SMTP](#nextcloud-und-smtp) · [SIP und Testanruf](#sip-telekom-und-testanruf) · [Software aktualisieren](#aktualisieren)
+**Für die Einrichtung:** [Installation per PuTTY](#installation-per-putty) · [Einstellungen im Web](#einstellungen-im-web) · [sipgate und Testanruf](#sip-und-testanruf) · [Software aktualisieren](#aktualisieren)
 
 ## Installation im Proxmox-LXC
 
@@ -15,7 +15,7 @@ Einen dedizierten **unprivilegierten LXC mit Debian 13 (Trixie) oder Ubuntu 26.0
 1. In PuTTY den **Container** öffnen und als root anmelden.
 2. Die bereitgestellte Datei `dl1250pb-putty-install.sh` als Text öffnen, den gesamten Inhalt kopieren und in PuTTY einfügen. Das Skript enthält einen festen Projektstand aus `main` einschließlich Git-Historie. Internetzugang braucht es für Debian-Pakete, Python-Abhängigkeiten und den Asterisk-Build.
 3. Wenn die Webverwaltung auf Port 80 ihren installierten Commit meldet, bei der Passwortabfrage ein neues Betreiberpasswort mit mindestens 12 Zeichen setzen und wiederholen. Ein bereits eingerichtetes Passwort wird beibehalten.
-4. [Nextcloud und SMTP](#nextcloud-und-smtp) und danach [SIP](#sip-telekom-und-testanruf) lokal konfigurieren. Anschließend die erste Rufnummer freigeben und den [Testanruf](#erster-testanruf) durchführen.
+4. Auf `http://CONTAINER-IP/` anmelden und unter **Einstellungen** [SIP](#sip-und-testanruf), [Nextcloud und SMTP](#nextcloud-und-smtp) einrichten. Anschließend die erste Rufnummer freigeben und den [Testanruf](#erster-testanruf) durchführen.
 
 Auf einem Rechner mit dem Git-Checkout lässt sich die Einfügedatei für den aktuellen, eingecheckten Stand von `main` erzeugen.
 
@@ -35,7 +35,7 @@ cd /root/sondercall-src
 bash deploy/install.sh
 ~~~
 
-Beide Installationswege verwenden denselben Projektinstaller. Die Distribution liefert unter anderem Python, Nginx, eSpeak NG und SoX. Der Installer baut Asterisk 22 LTS (22.12.0) aus dem offiziellen Upstream-Commit und PJPROJECT 2.17. Beide Archive haben fest hinterlegte SHA-256-Prüfsummen. Die Build-Pakete stehen in [deploy/install-asterisk.sh](deploy/install-asterisk.sh). Bestehende Asterisk-Konfigurationsdateien bleiben erhalten. Das Skript startet Nginx, Webverwaltung, Update-Worker, Mail- und SIP-Status-Timer. Asterisk erst nach SIP-Einrichtung aktivieren.
+Beide Installationswege verwenden denselben Projektinstaller. Die Distribution liefert unter anderem Python, Nginx, eSpeak NG und SoX. Der Installer baut Asterisk 22 LTS (22.12.0) aus dem offiziellen Upstream-Commit und PJPROJECT 2.17. Beide Archive haben fest hinterlegte SHA-256-Prüfsummen. Die Build-Pakete stehen in [deploy/install-asterisk.sh](deploy/install-asterisk.sh). Bestehende Asterisk-Konfigurationsdateien bleiben beim Installieren erhalten. Das Skript startet Nginx, Webverwaltung, Update-Worker sowie Mail- und SIP-Timer. Beim ersten Speichern einer SIP-Konfiguration startet der SIP-Dienst Asterisk.
 
 Wenn eine **Erstinstallation** beim Asterisk-Build abgebrochen ist, im vorhandenen Checkout den neuesten Stand holen und den Installer erneut starten.
 
@@ -48,7 +48,7 @@ Endet GCC mit `Killed signal terminated program cc1`, prüfen, ob in `/sys/fs/cg
 
 ### Anmeldung, Tunnel und HTTPS
 
-Ein Betreiberpasswort mit mindestens 12 Zeichen lokal setzen oder zurücksetzen. Zuordnungen bleiben erhalten, bestehende Sitzungen werden beendet.
+Das erste Betreiberpasswort beim PuTTY-Setup oder wie unten lokal setzen. Nach der Anmeldung kann es im Web geändert werden. Der folgende Befehl dient auch zum Zurücksetzen ohne Anmeldung. Zuordnungen bleiben erhalten, bestehende Sitzungen werden beendet.
 
 ~~~sh
 cd /opt/sondercall/current
@@ -75,17 +75,19 @@ In /etc/sondercall/config.toml für HTTPS `secure_cookie = true` setzen und den 
 
 Anmelden und eine Zuordnung aus Rufnummer, persönlichem Rufzeichen und Teilnehmer-E-Mail speichern. „Freigegeben“ markieren. Eine Nummer ist eindeutig. Mehrere Nummern können das gleiche Rufzeichen haben. Eine Zuordnung ohne E-Mail führt zu keiner persönlichen Bestätigung. Damit kann der Teilnehmer die am Telefon genannte Voraussetzung für die Nutzung nicht erfüllen.
 
-### Wo wird was eingerichtet?
+### Einstellungen im Web
 
-| Aufgabe | Ort |
-| --- | --- |
-| Rufnummern, Rufzeichen, Teilnehmer-E-Mails und Freigaben pflegen | Interne Webverwaltung |
-| Updates prüfen, starten und den Status ansehen | Interne Webverwaltung |
-| Betreiberpasswort setzen oder zurücksetzen | Root-Shell im Container. Bei der PuTTY-Erstinstallation fragt das Skript danach. |
-| CalDAV-Kalender, SMTP, Bestätigungsempfänger und Update-Quelle einrichten | `/etc/sondercall/config.toml` im Container |
-| SIP-Konto und Provider einrichten | `/etc/asterisk/pjsip.conf` im Container |
+Im Menü **Einstellungen** lassen sich SIP, CalDAV, SMTP, Sonderrufzeichen, Zeitzone, Kontakt- und Kalenderadresse, Zeiten, Update-Branch und Betreiberpasswort pflegen. Kalender-, Mail- und Betriebswerte gelten nach dem Speichern. SIP wird im Hintergrund übernommen, sobald laufende Gespräche beendet sind. Danach zeigt **Status** die Registrierung. Leere Passwortfelder behalten gespeicherte Werte bei. Für CalDAV und SMTP gibt es eine eigene Löschoption.
 
-Der Webdienst hat Leserechte auf die Anwendungskonfiguration. Änderungen an Zugangsdaten und SIP bleiben der lokalen Einrichtung vorbehalten.
+Wenn die Installation bereits läuft, einmal den aktualisierten Installer im vorhandenen Checkout ausführen. Er erhält die Datenbank und die bisherige SIP-Konfiguration.
+
+~~~sh
+cd /root/sondercall-src &&
+git pull --ff-only origin main &&
+bash -o pipefail -c 'bash tools/build-putty-installer.sh | bash'
+~~~
+
+Zum Eingeben von Zugangsdaten den SSH-Tunnel oder internes HTTPS verwenden. Das Erstpasswort wird beim PuTTY-Setup gesetzt. Die Update-Quelle, Dateipfade und der Sitzungsschlüssel gehören zur lokalen Systeminstallation.
 
 ### Betriebsstatus im Web
 
@@ -95,7 +97,7 @@ Nach der Anmeldung **Status** öffnen. Die Übersicht zeigt Webzugang, Datenbank
 
 ## Nextcloud und SMTP
 
-Lokale Angaben in /etc/sondercall/config.toml ergänzen. Der Installer erzeugt einen zufälligen Sitzungsschlüssel. Dateirechte für die Konfiguration beibehalten.
+Die Angaben unter **Einstellungen** in den Abschnitten **Nextcloud**, **SMTP** und **Betrieb** ergänzen. Vorhandene Werte aus `/etc/sondercall/config.toml` dienen als Ausgangspunkt. Im Web gespeicherte Werte haben Vorrang.
 
 | Einstellungen | Einzutragen |
 | --- | --- |
@@ -112,22 +114,24 @@ Für Nextcloud und SMTP gilt TLS-Zertifikatsprüfung. Bei einer internen CA dies
 Bestätigungen gehen einzeln an die Kalenderadresse und an die hinterlegte Teilnehmeradresse. Die persistente Warteschlange wird etwa jede Minute verarbeitet. Vor Versand wird der bestätigte Termin anhand seiner UID in Nextcloud geprüft. Für mehr als 24 Stunden im Voraus gebuchte Termine geht die Erinnerung etwa 24 Stunden vor Beginn an den Teilnehmer. Bei kürzerem Vorlauf folgt nur die Bestätigung. Vorübergehende SMTP-/Kalenderfehler werden nach fünf Minuten erneut versucht. Erinnerungen nach Beginn und Bestätigungen nach Ende werden verworfen. Verlegte oder abgesagte Termine können die Zustellung einer geplanten Erinnerung verhindern. SMTP-Annahme bestätigt keine Zustellung ins Postfach. Bei einem Absturz zwischen SMTP-Annahme und lokalem Statuswechsel kann eine Nachricht erneut eintreffen.
 
 ~~~sh
-systemctl restart sondercall-web sondercall-update
 systemctl start sondercall-mail.service
 cd /opt/sondercall/current
 runuser -u sondercall-web -- .venv/bin/python -m sondercall.manage mail-status
 ~~~
 
-## SIP, Telekom und Testanruf
+## SIP und Testanruf
 
-In /etc/asterisk/pjsip.conf [die Provider-Vorlage](deploy/pjsip.conf.example) vervollständigen. Registrierung, Authentifizierung, Transport und eingehende IP-Identifikation getrennt konfigurieren. Der Provider muss die Signalisierungsnetze für eingehende Anrufe dokumentieren. Wenn er die Konto-DID statt `sondercall-in` adressiert, in [der Dialplan-Vorlage](deploy/extensions.conf.example) im Kontext `sondercall-incoming` die genaue DID auf `Goto(s,1)` leiten. Der eingehende Kontext erlaubt keine ausgehenden Gespräche. P-Asserted-Identity nur vertrauen, wenn der Provider die Identität tatsächlich prüft und so übermittelt. Die Anwendung verwendet ausschließlich `agi_callerid` aus dem Provider-Kanal. Rufnummern-Whitelists schützen nicht vor Caller-ID-Spoofing. PIN und SMS sind nicht Teil des Ablaufs.
+Unter **Einstellungen → SIP** Registrar, Transport, Zugangsdaten und die offiziellen Signalisierungsadressen für eingehende Anrufe eintragen. Wenn der Anbieter die Konto-DID statt `sondercall-in` adressiert, unter **Erweiterte SIP-Einstellungen** die exakte Zielrufnummer eintragen. Der eingehende Kontext erlaubt keine ausgehenden Gespräche. Die Anwendung verwendet ausschließlich `agi_callerid` aus dem Provider-Kanal. Rufnummern-Whitelists schützen nicht vor Caller-ID-Spoofing. PIN und SMS sind nicht Teil des Ablaufs.
+
+**sipgate-SIP-Gerät:** Die SIP-ID und das SIP-Passwort aus dem Portal übernehmen und dem Gerät die gewünschte Rufnummer zuordnen. Für den ersten Test mit einem normalen SIP-Gerät den Registrar `sipgate.de`, Transport **UDP** und `sipgate.de` als eingehende Signalisierungsadresse eintragen. Falls eingehende Gespräche über andere sipgate-Server kommen, deren veröffentlichte Adressen ergänzen. Für sipgate-Trunks gelten die Angaben zum Trunk im Portal. [sipgate-Hilfe](https://help.sipgate.de/)
+
+Eine bereits manuell konfigurierte Anlage läuft bis zum Speichern im Web mit ihren bisherigen Dateien weiter. Bei der ersten Web-Übernahme die SIP-Werte einschließlich des Passworts einmalig im Formular eintragen. Der Dienst sichert und erzeugt die lokale PJSIP- und Dialplan-Konfiguration.
 
 Standardnetzwege sind UDP 5060 für SIP zu/von den Provider-Netzen und UDP 12000–12099 für RTP zu/von den Provider-Mediennetzen. Transport, Ports und Proxmox-Firewall bei SIP/TLS oder anderer Providerkonfiguration anpassen. Hinter NAT die tatsächlich verwendeten öffentlichen Signalisierungs-/Medienadressen und LAN-Netze konfigurieren. Eingehende Portweiterleitungen nur soweit der Anschluss sie benötigt und auf die erforderlichen Provider-Netze beschränken. Standard ist RFC 4733 für DTMF. SIP INFO oder Inband nur passend zum Provider wählen. Der Container benötigt außerdem DNS, Nextcloud-HTTPS, SMTP-Submission und für Installation und Updates Zugang zu Debian, PyPI und GitHub.
 
 **Telekom Einzelrufnummer/IP-Anschluss:** `tel.t-online.de` ist der zu prüfende SIP-Dienst. Anmelde-ID, Passwort und Rufnummernformat folgen dem konkreten Produkt und zugelassenen Anschlussnetz. Beim Anbieter den passenden Transport nachlesen und im LXC etwa `dig SRV _sip._udp.tel.t-online.de` ausführen. `dig` liegt in `dnsutils`. DNS allein bestätigt keine Registrierung. **Geschäftskunden-SIP-Trunk:** Registrar, Proxy, Konto-ID, DID-Format, Transport und erlaubtes Anschlussnetz aus dem Trunk-Datenblatt bzw. dem Portal entnehmen. Ein Trunk braucht seine eigene Provider-Konfiguration. Die Telekom-Hilfeseite war in der Entwicklungsumgebung durch den Netzwerkproxy gesperrt. Die DNS-Abfragen im Test hatten einen Timeout. Die Tarifdaten und Registrierung müssen am konkreten Anschluss geprüft werden. [Telekom Hilfe](https://www.telekom.de/hilfe/) · [Telekom für Geschäftskunden](https://geschaeftskunden.telekom.de/)
 
 ~~~sh
-systemctl enable --now sondercall-asterisk
 asterisk -rx 'pjsip show registrations'
 asterisk -rx 'pjsip show endpoint sondercall-provider'
 asterisk -rx 'dialplan show sondercall-incoming'
@@ -190,7 +194,7 @@ systemctl restart sondercall-web sondercall-update
 3. Der getrennte Worker installiert und prüft das Release in eigener virtueller Umgebung. Erst zur Aktivierung werden neue Anrufe und administrative Schreibzugriffe gesperrt. Der Worker wartet standardmäßig bis zu 180 Sekunden auf bereits laufende Gespräche und Schreibvorgänge. Nach SQLite-Backup und Migration schaltet er den aktiven Verweis atomar um, startet die Webverwaltung neu und vergleicht den laufenden Commit per HTTP. Asterisk bleibt aktiv. Neue Aufrufe des AGI und Mailers verwenden danach den aktiven Stand.
 4. Bei „Bereits aktuell“ gibt es keinen Neustart. Bei einer fehlgeschlagenen Aktivierung wird der vorherige Stand samt SQLite-Backup wiederhergestellt und geprüft. Wenn der Rückfall selbst scheitert, bleiben Buchungen und Änderungen gesperrt und der Worker versucht es erneut. Nach einem Erfolg werden der aktive und der vorherige Release-Stand sowie die fünf jüngsten automatischen SQLite-Sicherungen behalten.
 
-Änderungen unter `deploy/`, am Update-Worker oder am SIP-Statussammler sind Systemänderungen. Der Worker bricht die automatische Aktivierung ab. Solche Releases in einem geprüften Wartungsfenster manuell einrichten. Ein dokumentierter Weg ist ein frischer LXC mit neuem freigegebenem Commit und Wiederherstellung der lokalen Konfiguration, Ansagen und SQLite-Datei. Beim Wechsel genau einen LXC mit SIP und Kalender-Schreibzugriff aktiv lassen.
+Änderungen unter `deploy/`, am Update-Worker, am SIP-Statussammler oder am SIP-Helfer sind Systemänderungen. Der Worker bricht die automatische Aktivierung ab. Dafür den [Installer im bestehenden LXC erneut ausführen](#einstellungen-im-web). Er aktiviert den neuen Stand erst nach Sicherung und Migration. Wenn Gespräche oder Änderungen laufen, endet der Versuch mit einem Hinweis zum erneuten Start.
 
 ### Dienste und Pfade
 
@@ -199,10 +203,11 @@ systemctl restart sondercall-web sondercall-update
 | /opt/sondercall/releases/ und /opt/sondercall/current | Der Update-Benutzer verwaltet Releases und Symlink. Web und AGI haben Lesezugriff. |
 | /etc/sondercall/ und /etc/asterisk/ | Root-gepflegte Geheimnisse und lokale Konfiguration. Anwendungsdatei für Gruppe sondercall, SIP-Passwort nur für die Asterisk-Gruppe. |
 | /usr/local/lib/sondercall/ | Root-geschützte Launcher und stabiler Update-Bootstrap. Der Worker darf über sudo ausschließlich die Web-Unit neu starten. |
-| /var/lib/sondercall/ | SQLite mit Rufnummern, E-Mails, Passwort-Hash, Mailwarteschlange und Update-Status sowie Sperrdateien. |
+| /var/lib/sondercall/ | SQLite mit Rufnummern, E-Mails, Zugriffsdaten für Nextcloud und SMTP, Passwort-Hash, Mailwarteschlange und Update-Status. Die private SIP-Anfrage liegt in `sip-request.json`. |
 | /var/backups/sondercall/ | Automatische konsistente SQLite-Sicherungen, vom Update-Worker verwaltet. |
 | /var/lib/sondercall-audio/ | Temporäre Dateien gehören Asterisk. Eigene Aufnahmen pflegt root. |
 | /var/lib/sondercall-sip/ | Status und Prüfzeitpunkt der SIP-Registrierung, ohne Kontodaten. |
+| /var/lib/sondercall-sip-config/ | Geschützte SIP-Sicherungen und Ergebnis der letzten Web-Übernahme. |
 | nginx und sondercall-sip-status.timer | Nginx stellt die Verwaltung auf Port 80 bereit. Der SIP-Timer liest den Registrierungsstatus als Asterisk-Benutzer. |
 | sondercall-web und sondercall-mail | Web und Mail laufen als sondercall-web. |
 | sondercall-update und sondercall-asterisk | Getrennte Dienste als sondercall-update bzw. asterisk. |
