@@ -23,10 +23,12 @@ cd "asterisk-$commit"
 printf '%s\n' "$version" > .version
 ./configure --prefix=/usr --libdir=/usr/lib --sysconfdir=/etc --localstatedir=/var --with-pjproject-bundled
 make menuselect.makeopts
-menuselect/menuselect --disable BUILD_NATIVE --disable-category MENUSELECT_CORE_SOUNDS \
+menuselect/menuselect --disable BUILD_NATIVE --disable chan_iax2 --disable-category MENUSELECT_CORE_SOUNDS \
     --disable-category MENUSELECT_MOH --disable-category MENUSELECT_EXTRA_SOUNDS menuselect.makeopts
 # PJPROJECT can start compiling before the output directory exists in parallel builds.
 # Keep compiler diagnostics on stderr even though upstream make suppresses them by default.
-make -j1 REALLY_QUIET=
-make -j1 REALLY_QUIET= install
+# Limit GCC memory on small containers without disabling compiler hardening.
+build_flags=(-j1 REALLY_QUIET= DEBUG=-g0 OPTIMIZE=-O1)
+make "${build_flags[@]}"
+make "${build_flags[@]}" install
 /usr/sbin/asterisk -V
