@@ -277,6 +277,14 @@ def _dav_status_reason(status):
     return "response"
 
 
+def format_details(details):
+    lines = []
+    for detail in details:
+        parts = detail.split(", ")
+        lines.append(" ".join(part if part[:1].isdigit() else part.upper() for part in parts))
+    return "\n".join(lines)
+
+
 def book(settings, number, call, start, end, store_factory=CalDAVStore, now=None, *, details=()):
     now = now or (lambda: datetime.now(UTC))
     title = call
@@ -333,7 +341,7 @@ def book(settings, number, call, start, end, store_factory=CalDAVStore, now=None
             }.items():
                 item.add(key, value)
             if details:
-                item.add("description", " / ".join(details))
+                item.add("description", format_details(details))
             calendar = Calendar()
             calendar.add("prodid", "-//DL1250PB//Sondercall//DE")
             calendar.add("version", "2.0")

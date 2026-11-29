@@ -197,12 +197,12 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(self.reserve(), "technical")
             self.assertFalse(self.store.entries)
         self.store.fail = "write-timeout"
-        self.assertEqual(self.reserve(details=("80m, ssb", "10m, digi")), "success")
+        self.assertEqual(self.reserve(details=("10m, ssb", "10m, ft8", "70cm, ssb", "80m", "digi")), "success")
         self.assertEqual(self.reserve(details=("QO100, SAT",)), "success")
         self.assertEqual(self.store.writes, 2)
         _, entries = events(next(iter(self.store.entries.values())))
         self.assertEqual(str(entries[0]["SUMMARY"]), "DL1ABC")
-        self.assertEqual(str(entries[0]["DESCRIPTION"]), "80m, ssb / 10m, digi")
+        self.assertEqual(str(entries[0]["DESCRIPTION"]), "10m SSB\n10m FT8\n70cm SSB\n80m\nDIGI")
         self.assertNotIn(NUMBERS[0], str(entries[0]))
         uid = next(iter(self.store.entries))
         legacy = Calendar.from_ical(self.store.entries[uid])
@@ -369,7 +369,7 @@ class CoreTests(unittest.TestCase):
         self.settings.smtp_host = "mail.example.test"
         self.settings.smtp_from = "sender@example.test"
         start = NOW + timedelta(days=10)
-        self.assertEqual(self.reserve(start, start + timedelta(hours=2)), "success")
+        self.assertEqual(self.reserve(start, start + timedelta(hours=2), details=("10m, ssb", "10m, ft8")), "success")
         sender = Mock()
 
         def run(when):
@@ -392,6 +392,7 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(mail["Reply-To"], "qso@dl1250pb.de")
             self.assertIn("qso@dl1250pb.de ab", mail.get_content())
             self.assertIn("DL1250PB", mail.get_content())
+            self.assertIn("10m SSB\n10m FT8\n", mail.get_content())
 
     def test_reminders_require_more_than_their_lead_time(self):
         now = int(NOW.timestamp())

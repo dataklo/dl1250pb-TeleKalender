@@ -167,7 +167,7 @@ Registrierung, eingehenden Kontext, Caller-ID, Sprache und DTMF einzeln testen. 
    | 40 m | 40 | 60 m | 60 |
    | 80 m | 80 | QO100 | 99 |
 
-   Betriebsarten: `01` SSB, `02` CW, `03` FM, `04` FT8, `05` FT4, `06` sonstige digitale Betriebsarten (`digi` im Kalender), `07` SAT.
+   Betriebsarten: `01` SSB, `02` CW, `03` FM, `04` FT8, `05` FT4, `06` sonstige digitale Betriebsarten (`DIGI` im Kalender), `07` SAT.
 4. `1` bestätigt verbindlich, `2` wiederholt die Eingabe, `0` bricht ab.
 
 Die Kollisionsprüfung und das Schreiben erfolgen unter einer prozesssicheren Sperre, erst nach `1`. Vor dem Schreiben werden Freigabe und Uhrzeit erneut geprüft. Nicht lesbare Kalendereinträge verhindern eine neue Buchung. Absagen und leere Intervalle blockieren nicht. Eine lokale Sperre auf einer einzelnen aktiven Instanz kann manuelle CalDAV-Schreibzugriffe anderer Nutzer nicht koordinieren. Weitere Nutzer deshalb auf Leserechte beschränken. Manuelles Bearbeiten erfordert eine abgestimmte Wartungssperre und abgelaufene Gespräche.
@@ -176,7 +176,15 @@ Die Kollisionsprüfung und das Schreiben erfolgen unter einer prozesssicheren Sp
 
 1. Von einer Nummer aus anrufen, die in der Webverwaltung als „Freigegeben“ markiert ist und deren Rufnummer am Asterisk-Kanal ankommt. Für den Test eine Teilnehmer-E-Mail hinterlegen, die sich von der Kalenderadresse unterscheidet.
 2. Einen freien Zeitraum in der Zukunft buchen. Für den Test beider Erinnerungen einen Termin mit mehr als sieben Tagen Vorlauf wählen.
-3. Direkt in Nextcloud das OP-Rufzeichen als Titel und die Kombinationen wie `80m, ssb / 10m, digi` in der Beschreibung prüfen. Beide Bestätigungspostfächer und bei Bedarf die [Mailwarteschlange](#nextcloud-und-smtp) prüfen. Der öffentliche Kalender übernimmt den Termin beim nächsten Abgleich.
+3. Direkt in Nextcloud das OP-Rufzeichen als Titel und die Band-/Betriebsartangaben in der Beschreibung prüfen. Jede Kombination steht auf einer eigenen Zeile.
+
+   ```text
+   10m SSB
+   10m FT8
+   70cm SSB
+   ```
+
+   Beide Bestätigungspostfächer und bei Bedarf die [Mailwarteschlange](#nextcloud-und-smtp) prüfen. Der öffentliche Kalender übernimmt den Termin beim nächsten Abgleich.
 4. Eine identische Buchung darf keinen zweiten Termin anlegen. Eine andere, kollidierende Buchung muss scheitern. Eine direkt anschließende Buchung ist erlaubt.
 
 ### Ansagen
