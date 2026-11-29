@@ -12,7 +12,8 @@ config_sha=974adee790533adb273a1ac88f49027d2a1b8f0f2cf4905954a4791e79264e85
 archive_sha=50487d9c95fdf2191f31d2588569381063ba1591dcd4c7d4bdd30f12b2191714
 archive_path=vits-piper-de_DE-thorsten-medium
 release_url="https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$archive_path.tar.bz2"
-requirements=$(cd "$(dirname "$0")/.." && pwd)/requirements-voice.txt
+deploy=$(cd "$(dirname "$0")" && pwd)
+requirements=$deploy/../requirements-voice.txt
 runtime=$voice_dir/runtime
 
 check() {
@@ -38,9 +39,11 @@ fi
 read -r pins _ < <(sha256sum "$requirements")
 if [[ ! -x $runtime/bin/python || ! -f $runtime/READY || $(cat "$runtime/READY") != "$pins" ]]; then
     rm -f -- "$runtime/READY"
-    python3 -m venv --clear "$runtime"
-    "$runtime/bin/python" -m pip install --no-input --no-cache-dir --no-compile \
-        --progress-bar off --only-binary=:all: -r "$requirements"
+    if [[ ! -x $runtime/bin/python || ! -f $runtime/PINS || $(cat "$runtime/PINS") != "$pins" ]]; then
+        python3 -m venv --clear "$runtime"
+        printf '%s\n' "$pins" > "$runtime/PINS"
+    fi
+    bash "$deploy/install-python-packages.sh" "$runtime/bin/python" "$requirements"
     "$runtime/bin/python" -I -c 'import onnxruntime, piper'
     printf '%s\n' "$pins" > "$runtime/READY.new"
     mv -f -- "$runtime/READY.new" "$runtime/READY"

@@ -46,6 +46,8 @@ git pull --ff-only origin main && bash deploy/install.sh
 
 Endet GCC mit `Killed signal terminated program cc1`, prüfen, ob in `/sys/fs/cgroup/memory.events` der Zähler `oom_kill` beim Build gestiegen ist. In diesem Fall im Proxmox-Container vorübergehend mehr RAM oder Swap für die Erstinstallation zuweisen.
 
+Endet die Python-Paketinstallation mit `Killed`, ebenfalls `cat /sys/fs/cgroup/memory.events` im Container ausführen. Steigt `oom_kill`, unter **Proxmox → Container → Ressourcen** vorübergehend etwa 2 GB RAM und 1 GB Swap zuweisen und den Upgrade-Befehl erneut ausführen. Der Installer verarbeitet die gepinnten Pakete einzeln und verwendet bereits installierte Pakete desselben Releases beim Wiederholen weiter.
+
 ### Anmeldung, Tunnel und HTTPS
 
 Das erste Betreiberpasswort beim PuTTY-Setup oder wie unten lokal setzen. Nach der Anmeldung kann es im Web geändert werden. Der folgende Befehl dient auch zum Zurücksetzen ohne Anmeldung. Zuordnungen bleiben erhalten, bestehende Sitzungen werden beendet.

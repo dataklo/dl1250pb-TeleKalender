@@ -112,8 +112,8 @@ if [[ ! -f $release/COMMIT ]]; then
     "${as_update[@]}" install -d -m 2750 "$release"
     git archive "$commit" | runuser -u sondercall-update -- tar -xf - -C "$release"
     runuser -u sondercall-update -- python3 -m venv "$release/.venv"
-    runuser -u sondercall-update -- "$release/.venv/bin/python" -m pip install \
-        --no-input --no-cache-dir --no-compile --progress-bar off --only-binary=:all: -r "$release/requirements.txt"
+    "${as_update[@]}" bash "$release/deploy/install-python-packages.sh" \
+        "$release/.venv/bin/python" "$release/requirements.txt"
     (
         cd "$release"
         runuser -u sondercall-update -- .venv/bin/python -m unittest discover -s tests
