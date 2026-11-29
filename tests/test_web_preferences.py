@@ -1,11 +1,17 @@
+import io
+import json
 import re
+import tarfile
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from werkzeug.security import generate_password_hash
 
+from sondercall.config_export import export_config
 from sondercall.settings import Settings
 from sondercall.sip_configuration import read_request
 from sondercall.storage import db, migrate
@@ -117,6 +123,53 @@ class WebPreferencesTests(unittest.TestCase):
         response = self.submit("connections", calendar_public="http://cloud.example.test")
         self.assertIn("Nextcloud-Freigabelink ist ungültig.", response.get_data(as_text=True))
         self.assertEqual(Settings.load(self.path).calendar_public, public)
+
+    def test_export_requires_password_and_contains_configuration_only(self):
+        self.assertEqual(self.client.get("/settings/export").status_code, 302)
+        self.assertEqual(self.client.post("/settings/export").status_code, 401)
+        self.login()
+        self.submit("connections", smtp_password="fixture-smtp-secret", calendar_public="https://example.test/calendar/")
+        self.submit("sip", sip_registrar="sipgate.de", sip_username="fixture-operator",
+                    sip_password="fixture-sip-secret", sip_networks="sipgate.de", sip_transport="udp")
+        with db(self.base.db) as connection:
+            connection.execute("INSERT INTO numbers(number,call,active,note) VALUES('+12025550110','DL1ABC',1,'fixture')")
+            connection.execute("INSERT INTO jobs(action) VALUES('check')")
+            connection.execute("INSERT INTO activity(event) VALUES('Fixture runtime data')")
+        page = self.client.get("/settings")
+        self.assertNotIn(b"fixture-sip-secret", page.data)
+        csrf = self.csrf(page)
+        self.assertEqual(self.client.post("/settings/export", data={"export_password": self.password}).status_code, 403)
+        wrong = self.client.post("/settings/export", data={"csrf": csrf, "export_password": "wrong"})
+        self.assertEqual(wrong.status_code, 303)
+        response = self.client.post("/settings/export", data={"csrf": csrf, "export_password": self.password})
+        self.assertTrue(response.headers["Content-Disposition"].startswith("attachment;"))
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        with ZipFile(io.BytesIO(response.data)) as archive:
+            base = tomllib.loads(archive.read("config.toml").decode())
+            self.assertEqual(base["password"], "existing-calendar-secret")
+            effective = json.loads(archive.read("einstellungen.json"))
+            self.assertEqual(effective["smtp_password"], "fixture-smtp-secret")
+            self.assertEqual(effective["calendar_public"], "https://example.test/calendar/")
+            self.assertEqual(json.loads(archive.read("sip-request.json"))["config"]["password"], "fixture-sip-secret")
+            self.assertFalse(json.loads(archive.read("export.json"))["system_files_included"])
+            snapshot = self.state / "exported.sqlite3"
+            snapshot.write_bytes(archive.read("configuration.sqlite3"))
+        with db(snapshot) as connection:
+            self.assertEqual(connection.execute("SELECT call FROM numbers").fetchone()[0], "DL1ABC")
+            self.assertIsNotNone(connection.execute("SELECT password FROM admin").fetchone())
+            self.assertEqual(connection.execute("SELECT count(*) FROM activity").fetchone()[0], 0)
+            self.assertEqual(connection.execute("SELECT count(*) FROM jobs").fetchone()[0], 0)
+
+    def test_system_export_includes_manual_asterisk_configuration(self):
+        directory = self.state / "asterisk"
+        directory.mkdir()
+        (directory / "pjsip.conf").write_text("; manual fixture configuration\n")
+        with ZipFile(export_config(self.base, system_paths=(directory,))) as archive:
+            self.assertTrue(json.loads(archive.read("export.json"))["system_files_included"])
+            self.assertNotIn("sip-request.json", archive.namelist())
+            with tarfile.open(fileobj=io.BytesIO(archive.read("system-config.tar.gz")), mode="r:gz") as system:
+                path = str(directory / "pjsip.conf").lstrip("/")
+                self.assertEqual(system.extractfile(path).read(), b"; manual fixture configuration\n")
 
     def test_sip_request_uses_posted_values_and_keeps_password(self):
         self.login()

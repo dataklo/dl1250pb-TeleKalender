@@ -6,11 +6,12 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, g, redirect, render_template, request, send_file, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from .activity import recent, write as log_activity
 from .calendar_diagnostics import last_failure as last_calendar_failure
+from .config_export import export_config
 from .notifications import email_address
 from .operator_settings import parse_preferences, store_preferences
 from .settings import Settings, callsign
@@ -274,6 +275,23 @@ def create_app(settings=None):
         session.clear()
         flash("Passwort geändert. Bitte erneut anmelden.")
         return redirect(url_for("login"), code=303)
+
+    @app.post("/settings/export")
+    def download_config():
+        password = request.form.get("export_password", "")
+        try:
+            with admission(settings, "admin", allow_manual=True):
+                with db(settings.db) as connection:
+                    admin = connection.execute("SELECT password FROM admin WHERE id=1").fetchone()
+                if not admin or len(password) > 1024 or not check_password_hash(admin[0], password):
+                    flash("Betreiberpasswort für den Export ist falsch.")
+                    return redirect(url_for("settings_page", _anchor="config-export"), code=303)
+                snapshot = export_config(settings)
+        except (OSError, sqlite3.Error, ValueError):
+            flash("Die Konfiguration konnte nicht exportiert werden.")
+            return redirect(url_for("settings_page", _anchor="config-export"), code=303)
+        filename = datetime.now(current_settings().tz).strftime("sondercall-konfiguration-%Y-%m-%d.zip")
+        return send_file(snapshot, mimetype="application/zip", as_attachment=True, download_name=filename)
 
     @app.errorhandler(Maintenance)
     def maintenance(_):

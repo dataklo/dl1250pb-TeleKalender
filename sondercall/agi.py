@@ -226,12 +226,12 @@ def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now
                 first = field("Bitte gib das Startdatum sechsstellig ein: Tag, Monat, Jahr.", 6,
                               lambda digits: valid_day(digits, now().astimezone(settings.tz).date()))
                 phone.say(spoken_date(first))
-                start = field("Bitte gib die Startzeit vierstellig in Küchenzeit ein.", 4,
+                start = field("Bitte gib die Startzeit vierstellig in Ortszeit ein.", 4,
                               lambda digits: clock(first, digits, now(), "Der Beginn liegt in der Vergangenheit.", True))
                 last = field("Bitte gib das Enddatum sechsstellig ein: Tag, Monat, Jahr.", 6,
                              lambda digits: valid_day(digits, first))
                 phone.say(spoken_date(last))
-                end = field("Bitte gib die Endzeit vierstellig in Küchenzeit ein.", 4,
+                end = field("Bitte gib die Endzeit vierstellig in Ortszeit ein.", 4,
                             lambda digits: clock(last, digits, start, "Das Ende muss nach dem Beginn liegen."))
                 details = []
                 while True:

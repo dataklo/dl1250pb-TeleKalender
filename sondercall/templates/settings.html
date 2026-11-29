@@ -165,5 +165,17 @@
     </fieldset>
     <button>Passwort ändern</button>
   </form>
+  <form id="config-export" class="settings-card" method="post" action="{{ url_for('download_config') }}">
+    <input type="hidden" name="csrf" value="{{ csrf() }}">
+    <fieldset>
+      <legend>Konfiguration exportieren</legend>
+      <p>Die ZIP-Datei enthält gespeicherte Einstellungen, Zugangsdaten und Rufnummernzuordnungen.</p>
+      {% if not saved_secrets.sip %}<p>Manuell eingerichtete Asterisk-Dateien können im Container als root gesichert werden.</p>{% endif %}
+      <label for="export_password">Betreiberpasswort bestätigen
+        <input id="export_password" name="export_password" type="password" autocomplete="current-password" required>
+      </label>
+    </fieldset>
+    <button>Konfiguration herunterladen</button>
+  </form>
 </div>
 {% endblock %}

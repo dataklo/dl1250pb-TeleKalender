@@ -115,7 +115,7 @@ Die Angaben unter **Einstellungen** in den Abschnitten **Nextcloud**, **SMTP** u
 | --- | --- |
 | `calendar` | Endgültige HTTPS-CalDAV-Adresse des schreibbaren Kalenders. Der private CalDAV-Link findet sich im Menü zum betreffenden Nextcloud-Kalender. Typischer Pfad ist `/remote.php/dav/calendars/BENUTZER/KALENDERKENNUNG/`. |
 | `username` und `password` | Nextcloud-Automationsbenutzer und separat widerrufbares App-Passwort. Den Kalender an dieses Konto mit Schreibrecht freigeben. Der Rechteumfang des App-Passworts folgt dem Benutzerkonto. |
-| `zone`, `special`, `country` | Europe/Berlin, DL1250PB und +49 sind vorbelegt. „Küchenzeit“ entspricht der konfigurierten Ortszeit. |
+| `zone`, `special`, `country` | Europe/Berlin, DL1250PB und +49 sind vorbelegt. Die Ansagen verwenden „Ortszeit“ in der konfigurierten Zeitzone. |
 | `calendar_web` und `contact` | https://dl1250pb.de/#kalender und qso@dl1250pb.de. Die Website gleicht bereits alle 15 Minuten ab. Der Buchungsdienst prüft Nextcloud direkt. |
 | `calendar_public` | Öffentlichen HTTPS-Freigabelink aus Nextcloud unter **Nextcloud-Freigabelink für E-Mails** eintragen. Bestätigungen und Erinnerungen weisen bei den jeweiligen Links auf die nahezu sofortige Anzeige in Nextcloud und die Aktualisierung der Projektwebsite alle 15 Minuten hin. |
 | `smtp_host`, `smtp_port`, `smtp_from` | Vorhandenen SMTP-Server und zugelassenen Absender setzen. Solange Server oder Absender fehlt, pausiert der Versand. Port 465 nutzt direkt TLS. Port 587 und andere Ports verlangen STARTTLS. |
@@ -248,6 +248,17 @@ journalctl -u nginx -u sondercall-web -u sondercall-update -u sondercall-mail -n
 ~~~
 
 ### Sicherung, Wartung und manueller Rückfall
+
+Unter **Einstellungen → Konfiguration exportieren** das Betreiberpasswort bestätigen und die ZIP-Datei herunterladen. Sie enthält die lokale `config.toml`, die wirksamen Einstellungen als JSON, Rufnummernzuordnungen, gespeicherte Web-SIP-Daten und eine Konfigurationsdatenbank mit Web-Einstellungen und Betreiberkonto. Im Export liegen Zugangsdaten. Für den Download den SSH-Tunnel oder internes HTTPS verwenden und die Datei geschützt aufbewahren.
+
+Für einen Export mit den tatsächlichen Asterisk-Dateien und der lokalen Projektkonfiguration als root im Container ausführen.
+
+~~~sh
+cd /opt/sondercall/current &&
+.venv/bin/python -m sondercall.manage export-config --destination /root/sondercall-konfiguration.zip
+~~~
+
+Dieses ZIP enthält zusätzlich `system-config.tar.gz` mit `/etc/asterisk/` und `/etc/sondercall/`. Für Mailwarteschlange, Laufzeitdaten und eigene Ansagen die folgenden Sicherungsschritte verwenden.
 
 Online-Backup mit der SQLite-Backup-API erstellen. Konfiguration, Ansagen und Commit separat sichern. Die Dateien enthalten personenbezogene Angaben und Geheimnisse. Rechte begrenzen und extern verschlüsselt aufbewahren.
 

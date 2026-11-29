@@ -1,18 +1,21 @@
 import argparse
 import getpass
+import os
+import shutil
 import tempfile
 from pathlib import Path
 
 from werkzeug.security import generate_password_hash
 
+from .config_export import SYSTEM_PATHS, export_config
 from .settings import Settings
-from .storage import admission, backup, db, migrate
+from .storage import Maintenance, admission, backup, db, lock, migrate
 from .web import create_app
 
 
 def main():
     cli = argparse.ArgumentParser()
-    cli.add_argument("action", choices=["migrate", "password", "backup", "restore-offline", "mail-status", "verify"])
+    cli.add_argument("action", choices=["migrate", "password", "backup", "restore-offline", "mail-status", "verify", "export-config"])
     cli.add_argument("--database", type=Path)
     cli.add_argument("--destination", type=Path)
     args = cli.parse_args()
@@ -38,6 +41,27 @@ def main():
         return
     if args.action == "migrate" and args.database:
         migrate(args.database)
+        return
+    if args.action == "export-config":
+        if os.geteuid() != 0 or not args.destination:
+            cli.error("Als root ein neues Exportziel mit --destination angeben.")
+        settings = Settings.load(effective=False)
+        try:
+            with admission(settings, "admin", allow_manual=True), lock(settings.state, "gate", shared=True, blocking=False):
+                snapshot = export_config(settings, system_paths=SYSTEM_PATHS)
+            with tempfile.NamedTemporaryFile(dir=args.destination.parent, prefix=".sondercall-export-", delete=False) as stream:
+                temporary = Path(stream.name)
+                try:
+                    shutil.copyfileobj(snapshot, stream)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                    os.link(temporary, args.destination)
+                finally:
+                    temporary.unlink(missing_ok=True)
+        except FileExistsError:
+            cli.error("Die Zieldatei existiert bereits.")
+        except (Maintenance, OSError, ValueError):
+            cli.error("Konfiguration konnte nicht gelesen oder die Zieldatei nicht erstellt werden.")
         return
     settings = Settings.load()
     if args.action == "migrate":

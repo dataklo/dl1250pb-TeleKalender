@@ -266,6 +266,8 @@ class CoreTests(unittest.TestCase):
                          ("80m, ssb", "QO100, SAT", "10m, digi", "20m, ft8", "40m, ft4", "2m, cw", "70cm, fm"))
         self.assertTrue(any("das Band eintragen? Gib zwei Ziffern ein" in line for line in phone.spoken))
         self.assertTrue(any("die Betriebsart eintragen? Gib eine Ziffer ein" in line for line in phone.spoken))
+        self.assertIn("Bitte gib die Startzeit vierstellig in Ortszeit ein.", phone.spoken)
+        self.assertIn("Bitte gib die Endzeit vierstellig in Ortszeit ein.", phone.spoken)
         self.assertTrue(any("Sonstige digitale Betriebsarten" in line for line in phone.spoken))
         self.assertTrue(any("abgelaufen" in line for line in phone.spoken))
         self.assertTrue(any("Uhrzeit gibt es nicht" in line for line in phone.spoken))
