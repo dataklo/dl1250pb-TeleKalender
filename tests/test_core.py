@@ -13,7 +13,7 @@ from lxml import etree
 
 from sondercall.agi import AGI, DENIED, Hangup, conversation
 from sondercall.booking import CalDAVStore, CalendarError, book, events, overlaps, parse_date, parse_time
-from sondercall.notifications import process
+from sondercall.notifications import enqueue, process
 from sondercall.settings import Settings
 from sondercall.storage import active, db, migrate, normalize
 
@@ -354,3 +354,69 @@ class CoreTests(unittest.TestCase):
         self.assertIn("Erinnerung", sender.call_args.args[2]["Subject"])
         self.assertNotIn("Telefonische Reservierung", sender.call_args.args[2].get_content())
         self.assertEqual(sender.call_args.args[1], "first@example.test")
+
+    def test_week_and_day_reminders_and_cancellation_text(self):
+        self.settings.smtp_host = "mail.example.test"
+        self.settings.smtp_from = "sender@example.test"
+        start = NOW + timedelta(days=10)
+        self.assertEqual(self.reserve(start, start + timedelta(hours=2)), "success")
+        sender = Mock()
+
+        def run(when):
+            process(self.settings, store_factory=lambda _: self.store, sender=sender,
+                    timestamp=int(when.timestamp()))
+
+        run(NOW)
+        run(start - timedelta(days=7, seconds=1))
+        self.assertEqual(sender.call_count, 2)
+        run(start - timedelta(days=7))
+        run(start - timedelta(hours=24, seconds=1))
+        self.assertEqual(sender.call_count, 3)
+        run(start - timedelta(hours=24))
+        self.assertEqual(sender.call_count, 4)
+        mails = [call.args[2] for call in sender.call_args_list]
+        self.assertEqual([mail["To"] for mail in mails[-2:]], ["first@example.test"] * 2)
+        self.assertEqual([mail["Subject"] for mail in mails[-2:]],
+                         ["Erinnerung (7 Tage): DL1ABC", "Erinnerung (24 Stunden): DL1ABC"])
+        for mail in mails:
+            self.assertEqual(mail["Reply-To"], "qso@dl1250pb.de")
+            self.assertIn("qso@dl1250pb.de ab", mail.get_content())
+            self.assertIn("DL1250PB", mail.get_content())
+
+    def test_reminders_require_more_than_their_lead_time(self):
+        now = int(NOW.timestamp())
+        for days in (1, 7):
+            start = int((NOW + timedelta(days=days)).timestamp())
+            enqueue(self.settings, str(days), NUMBERS[0], "DL1ABC", start, start + 3600, now)
+        with db(self.settings.db) as connection:
+            reminders = connection.execute("SELECT uid, kind FROM notifications WHERE kind != 'confirmation'")
+            self.assertEqual([tuple(row) for row in reminders], [("7", "reminder")])
+
+    def test_week_reminder_migration_preserves_existing_mail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            migrations = Path(__file__).resolve().parents[1] / "sondercall" / "migrations"
+            for number in range(1, 4):
+                name = f"{number:03}.sql"
+                (folder / name).write_bytes((migrations / name).read_bytes())
+            database = folder / "legacy.sqlite3"
+            migrate(database, folder)
+            with db(database) as connection:
+                now = connection.execute("SELECT unixepoch()").fetchone()[0]
+                start = now + 10 * 86400
+                connection.executemany(
+                    "INSERT INTO notifications VALUES(?, ?, 'first@example.test', ?, ?, 'DL1ABC', ?, ?)",
+                    [("future", "confirmation", start, start + 3600, now, "sent"),
+                     ("future", "reminder", start, start + 3600, start - 86400, "pending"),
+                     ("soon", "reminder", now + 2 * 86400, now + 2 * 86400 + 3600, now + 86400, "pending")],
+                )
+            migrate(database)
+            migrate(database)
+            with db(database) as connection:
+                rows = connection.execute("SELECT uid, kind, due, state FROM notifications ORDER BY uid, kind")
+                self.assertEqual([tuple(row) for row in rows], [
+                    ("future", "confirmation", now, "sent"),
+                    ("future", "reminder", start - 86400, "pending"),
+                    ("future", "reminder_week", start - 7 * 86400, "pending"),
+                    ("soon", "reminder", now + 86400, "pending"),
+                ])

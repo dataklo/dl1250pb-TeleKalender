@@ -113,7 +113,9 @@ Die Angaben unter **Einstellungen** in den Abschnitten **Nextcloud**, **SMTP** u
 
 Für Nextcloud und SMTP gilt TLS-Zertifikatsprüfung. Bei einer internen CA diese unter /usr/local/share/ca-certificates/ hinterlegen und `update-ca-certificates` ausführen. Ein öffentlicher ICS-Link eignet sich für Lesezugriff. Telefon, E-Mail-Adressen und Notizen bleiben aus dem Kalender heraus.
 
-Bestätigungen gehen einzeln an die Kalenderadresse und an die hinterlegte Teilnehmeradresse. Die persistente Warteschlange wird etwa jede Minute verarbeitet. Vor Versand wird der bestätigte Termin anhand seiner UID in Nextcloud geprüft. Für mehr als 24 Stunden im Voraus gebuchte Termine geht die Erinnerung etwa 24 Stunden vor Beginn an den Teilnehmer. Bei kürzerem Vorlauf folgt nur die Bestätigung. Vorübergehende SMTP-/Kalenderfehler werden nach fünf Minuten erneut versucht. Erinnerungen nach Beginn und Bestätigungen nach Ende werden verworfen. Verlegte oder abgesagte Termine können die Zustellung einer geplanten Erinnerung verhindern. SMTP-Annahme bestätigt keine Zustellung ins Postfach. Bei einem Absturz zwischen SMTP-Annahme und lokalem Statuswechsel kann eine Nachricht erneut eintreffen.
+Bestätigungen gehen einzeln an die Kalenderadresse und an die hinterlegte Teilnehmeradresse. Hat die Buchung mehr als sieben Tage Vorlauf, erhält der Teilnehmer sieben Tage vor Beginn eine Erinnerung. Bei mehr als 24 Stunden Vorlauf erhält er außerdem eine Erinnerung 24 Stunden vor Beginn. Bestätigungen und Erinnerungen bitten bei einer Absage um eine E-Mail an qso@dl1250pb.de. Für vorhandene Buchungen mit geplanter 24-Stunden-Erinnerung ergänzt das Update die Sieben-Tage-Erinnerung, wenn deren Versandzeit noch bevorsteht.
+
+Die persistente Warteschlange wird etwa jede Minute verarbeitet. Vor dem Versand wird der bestätigte Termin anhand seiner UID in Nextcloud geprüft. Vorübergehende SMTP- und Kalenderfehler werden nach fünf Minuten erneut versucht. Eine ausstehende Sieben-Tage-Erinnerung verfällt zum Zeitpunkt der 24-Stunden-Erinnerung. Die 24-Stunden-Erinnerung verfällt zum Beginn, die Bestätigung zum Ende des Termins. Verlegte oder abgesagte Termine können die Zustellung einer geplanten Erinnerung verhindern. SMTP-Annahme bestätigt keine Zustellung ins Postfach. Bei einem Absturz zwischen SMTP-Annahme und lokalem Statuswechsel kann eine Nachricht erneut eintreffen.
 
 ~~~sh
 systemctl start sondercall-mail.service
@@ -165,7 +167,7 @@ Die Kollisionsprüfung und das Schreiben erfolgen unter einer prozesssicheren Sp
 ### Erster Testanruf
 
 1. Von einer Nummer aus anrufen, die in der Webverwaltung als „Freigegeben“ markiert ist und deren Rufnummer am Asterisk-Kanal ankommt. Für den Test eine Teilnehmer-E-Mail hinterlegen, die sich von der Kalenderadresse unterscheidet.
-2. Einen freien Zeitraum in der Zukunft buchen. Für den Test der Erinnerungswarteschlange einen Termin mit mehr als 24 Stunden Vorlauf wählen.
+2. Einen freien Zeitraum in der Zukunft buchen. Für den Test beider Erinnerungen einen Termin mit mehr als sieben Tagen Vorlauf wählen.
 3. Direkt in Nextcloud das OP-Rufzeichen als Titel und die Kombinationen wie `80m, ssb / 10m, digi` in der Beschreibung prüfen. Beide Bestätigungspostfächer und bei Bedarf die [Mailwarteschlange](#nextcloud-und-smtp) prüfen. Der öffentliche Kalender übernimmt den Termin beim nächsten Abgleich.
 4. Eine identische Buchung darf keinen zweiten Termin anlegen. Eine andere, kollidierende Buchung muss scheitern. Eine direkt anschließende Buchung ist erlaubt.
 

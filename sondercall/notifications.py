@@ -3,9 +3,19 @@ import smtplib
 import ssl
 import time
 from contextlib import contextmanager
+from datetime import datetime
 from email.message import EmailMessage
 
 from .storage import Maintenance, admission, db, lock
+
+DAY = 24 * 60 * 60
+WEEK = 7 * DAY
+CANCELLATION_MAIL = "qso@dl1250pb.de"
+SUBJECTS = {
+    "confirmation": "Reservierung bestätigt",
+    "reminder_week": "Erinnerung (7 Tage)",
+    "reminder": "Erinnerung (24 Stunden)",
+}
 
 
 class SMTPStartTLSError(smtplib.SMTPException):
@@ -27,8 +37,10 @@ def enqueue(settings, uid, number, title, start, end, now):
         participant = row["email"] if row else ""
         confirmation = {address for address in (settings.calendar_mail, participant) if address}
         rows = [("confirmation", address, now) for address in sorted(confirmation)]
-        if participant and start > now + 86400:
-            rows.append(("reminder", participant, start - 86400))
+        if participant:
+            for kind, lead in (("reminder_week", WEEK), ("reminder", DAY)):
+                if start - now > lead:
+                    rows.append((kind, participant, start - lead))
         connection.executemany(
             """INSERT OR IGNORE INTO notifications(uid,kind,recipient,starts,ends,title,due)
                VALUES(?,?,?,?,?,?,?)""",
@@ -59,8 +71,31 @@ def send(settings, recipient, message):
         client.send_message(message, from_addr=settings.smtp_from, to_addrs=[recipient])
 
 
+def notification_message(settings, row, description):
+    subject = SUBJECTS[row["kind"]]
+    message = EmailMessage()
+    message["Subject"] = f'{subject}: {row["title"]}'
+    message["From"] = settings.smtp_from
+    message["To"] = row["recipient"]
+    message["Reply-To"] = CANCELLATION_MAIL
+    if row["kind"] == "confirmation":
+        intro = f"deine Reservierung für das Sonderrufzeichen {settings.special} ist bestätigt."
+    else:
+        intro = f"hier ist die Erinnerung an deine Reservierung für das Sonderrufzeichen {settings.special}."
+    date_format = "%d.%m.%Y %H:%M %Z"
+    start = datetime.fromtimestamp(row["starts"], settings.tz).strftime(date_format)
+    end = datetime.fromtimestamp(row["ends"], settings.tz).strftime(date_format)
+    body = [f'Hallo {row["title"]},', "", intro, "", f"Beginn: {start}", f"Ende: {end}", *description]
+    if settings.calendar_web:
+        body.append(settings.calendar_web)
+    body.extend(("", f"Falls du den Termin doch nicht wahrnehmen möchtest, sag bitte per E-Mail an "
+                     f"{CANCELLATION_MAIL} ab, damit der Zeitraum wieder frei wird.", "",
+                 "Viel Spaß bei der Aktivierung und 73", f"Das {settings.special}-Team"))
+    message.set_content("\n".join(body))
+    return message
+
+
 def process(settings, *, store_factory=None, sender=send, timestamp=None):
-    from datetime import datetime
     from .booking import LEGACY_BOOKING_MARKER, UTC, CalDAVStore, bounds, events
 
     if not settings.smtp_host or not settings.smtp_from:
@@ -75,7 +110,9 @@ def process(settings, *, store_factory=None, sender=send, timestamp=None):
                 ).fetchall()
             for row in rows:
                 try:
-                    if row["ends"] <= now or (row["kind"] == "reminder" and row["starts"] <= now):
+                    expires = {"confirmation": row["ends"], "reminder_week": row["starts"] - DAY,
+                               "reminder": row["starts"]}[row["kind"]]
+                    if expires <= now:
                         outcome = "discarded"
                     else:
                         if store_factory is None:
@@ -97,24 +134,10 @@ def process(settings, *, store_factory=None, sender=send, timestamp=None):
                                 or (int(start.timestamp()), int(end.timestamp())) != (row["starts"], row["ends"])):
                             outcome = "discarded"
                         else:
-                            message = EmailMessage()
-                            reminder = row["kind"] == "reminder"
-                            message["Subject"] = ("Erinnerung: " if reminder else "Reservierung bestätigt: ") + row["title"]
-                            message["From"] = settings.smtp_from
-                            message["To"] = row["recipient"]
-                            body = [
-                                row["title"],
-                                "Beginn: " + datetime.fromtimestamp(row["starts"], UTC).astimezone(settings.tz).strftime("%d.%m.%Y %H:%M %Z"),
-                                "Ende: " + datetime.fromtimestamp(row["ends"], UTC).astimezone(settings.tz).strftime("%d.%m.%Y %H:%M %Z"),
-                            ]
                             description = str(event.get("DESCRIPTION", "")).splitlines()
                             if description[-1:] == [LEGACY_BOOKING_MARKER]:
                                 description.pop()
-                            body.extend(description)
-                            if settings.calendar_web:
-                                body.append(settings.calendar_web)
-                            message.set_content("\n".join(body))
-                            sender(settings, row["recipient"], message)
+                            sender(settings, row["recipient"], notification_message(settings, row, description))
                             outcome = "sent"
                 except Exception:
                     postpone(settings, row, now)
