@@ -65,6 +65,18 @@ In /etc/sondercall/config.toml für HTTPS `secure_cookie = true` setzen und den 
 
 Anmelden und eine Zuordnung aus Rufnummer, persönlichem Rufzeichen und Teilnehmer-E-Mail speichern. „Freigegeben“ markieren. Eine Nummer ist eindeutig. Mehrere Nummern können das gleiche Rufzeichen haben. Eine Zuordnung ohne E-Mail führt zu keiner persönlichen Bestätigung. Damit kann der Teilnehmer die am Telefon genannte Voraussetzung für die Nutzung nicht erfüllen.
 
+### Wo wird was eingerichtet?
+
+| Aufgabe | Ort |
+| --- | --- |
+| Rufnummern, Rufzeichen, Teilnehmer-E-Mails und Freigaben pflegen | Interne Webverwaltung |
+| Updates prüfen, starten und den Status ansehen | Interne Webverwaltung |
+| Betreiberpasswort setzen oder zurücksetzen | Root-Shell im Container. Bei der PuTTY-Erstinstallation fragt das Skript danach. |
+| CalDAV-Kalender, SMTP, Bestätigungsempfänger und Update-Quelle einrichten | `/etc/sondercall/config.toml` im Container |
+| SIP-Konto und Provider einrichten | `/etc/asterisk/pjsip.conf` im Container |
+
+Der Webdienst hat Leserechte auf die Anwendungskonfiguration. Änderungen an Zugangsdaten und SIP bleiben der lokalen Einrichtung vorbehalten.
+
 ## Nextcloud und SMTP
 
 Lokale Angaben in /etc/sondercall/config.toml ergänzen. Der Installer erzeugt einen zufälligen Sitzungsschlüssel. Dateirechte für die Konfiguration beibehalten.
