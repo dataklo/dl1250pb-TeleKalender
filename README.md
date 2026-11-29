@@ -2,11 +2,30 @@
 
 Berechtigte Funkamateure reservieren DL1250PB per Telefon. Asterisk führt auf Deutsch durch die DTMF-Eingabe. Nextcloud speichert die verbindlichen Buchungen. Die interne Webverwaltung pflegt Rufnummern, Rufzeichen, E-Mail-Adressen und Software-Updates.
 
+**Für Anrufende:** Von einer freigegebenen Rufnummer anrufen, mit `9` eine Aktivierung beginnen und den Zeitraum am Ende mit `1` bestätigen. DL1250PB darf erst nach Eingang der Bestätigung per E-Mail genutzt werden. Änderungen und Stornierungen gehen an [qso@dl1250pb.de](mailto:qso@dl1250pb.de). [Öffentlicher Kalender](https://dl1250pb.de/#kalender)
+
+**Für die Einrichtung:** [Installation per PuTTY](#installation-per-putty) · [Nextcloud und SMTP](#nextcloud-und-smtp) · [SIP und Testanruf](#sip-telekom-und-testanruf) · [Software aktualisieren](#aktualisieren)
+
 ## Installation im Proxmox-LXC
 
 Einen dedizierten **unprivilegierten Debian-13-LXC (Trixie)** mit systemd, stabiler LAN-Adresse, DNS und synchronisierter Hostzeit anlegen. Für den Betrieb mit 1 vCPU und 1 GB RAM beginnen. Für den einmaligen Asterisk-Build sind 2 vCPUs, 2 GB RAM, 1 GB Swap und etwa 8 GB Speicher eine praktische Startgröße. Kein Nesting und kein Audiogerät sind erforderlich. Proxmox-HA darf nur eine aktive Instanz starten. Der Wiederanlauf muss dieselben persistenten Daten erreichen.
 
-Im Container als root:
+### Installation per PuTTY
+
+1. In PuTTY den **Container** öffnen und als root anmelden.
+2. Die bereitgestellte Datei `dl1250pb-putty-install.sh` als Text öffnen, den gesamten Inhalt kopieren und in PuTTY einfügen. Das Skript enthält einen festen Projektstand aus `main` einschließlich Git-Historie. Internetzugang braucht es für Debian-Pakete, Python-Abhängigkeiten und den Asterisk-Build.
+3. Wenn die Webverwaltung ihren installierten Commit meldet, bei der Passwortabfrage ein neues Betreiberpasswort mit mindestens 12 Zeichen setzen und wiederholen. Ein bereits eingerichtetes Passwort wird beibehalten.
+4. [Nextcloud und SMTP](#nextcloud-und-smtp) und danach [SIP](#sip-telekom-und-testanruf) lokal konfigurieren. Anschließend die erste Rufnummer freigeben und den [Testanruf](#erster-testanruf) durchführen.
+
+Auf einem Rechner mit dem Git-Checkout lässt sich die Einfügedatei für den aktuellen, eingecheckten Stand von `main` erzeugen.
+
+~~~sh
+bash tools/build-putty-installer.sh > dl1250pb-putty-install.sh
+~~~
+
+### Direkte Installation aus GitHub
+
+Sobald der gewünschte Commit auf [GitHub](https://github.com/dataklo/dl1250pb-TeleKalender) unter `main` verfügbar ist, kann er im Container als root direkt installiert werden.
 
 ~~~sh
 apt-get update
@@ -16,15 +35,15 @@ cd /root/sondercall-src
 bash deploy/install.sh
 ~~~
 
-Der Klon setzt einen bereits veröffentlichten Stand auf main voraus. Alternativ einen sauberen Checkout mit Commit in den LXC übertragen und dort das Skript ausführen. Debian liefert unter anderem Python, eSpeak NG und SoX. Der Installer baut Asterisk 22 LTS (22.12.0) aus dem offiziellen Upstream-Commit und PJPROJECT 2.17. Beide Archive haben fest hinterlegte SHA-256-Prüfsummen. Die Build-Pakete stehen in [deploy/install-asterisk.sh](deploy/install-asterisk.sh). Bestehende Asterisk-Konfigurationsdateien bleiben erhalten. Das Skript startet Webverwaltung, Update-Worker und Mail-Timer. Asterisk erst nach SIP-Einrichtung aktivieren.
+Beide Installationswege verwenden denselben Projektinstaller. Debian liefert unter anderem Python, eSpeak NG und SoX. Der Installer baut Asterisk 22 LTS (22.12.0) aus dem offiziellen Upstream-Commit und PJPROJECT 2.17. Beide Archive haben fest hinterlegte SHA-256-Prüfsummen. Die Build-Pakete stehen in [deploy/install-asterisk.sh](deploy/install-asterisk.sh). Bestehende Asterisk-Konfigurationsdateien bleiben erhalten. Das Skript startet Webverwaltung, Update-Worker und Mail-Timer. Asterisk erst nach SIP-Einrichtung aktivieren.
 
 ### Anmeldung, Tunnel und HTTPS
 
-Ein Passwort lokal setzen oder zurücksetzen. Zuordnungen bleiben erhalten, bestehende Sitzungen werden beendet.
+Ein Betreiberpasswort mit mindestens 12 Zeichen lokal setzen oder zurücksetzen. Zuordnungen bleiben erhalten, bestehende Sitzungen werden beendet.
 
 ~~~sh
 cd /opt/sondercall/current
-runuser -u sondercall-web -- sh -c 'umask 0007; exec .venv/bin/python -m sondercall.manage password'
+runuser --pty -u sondercall-web -- sh -c 'umask 0007; exec .venv/bin/python -m sondercall.manage password'
 ~~~
 
 Am eigenen Rechner SSH-Tunnel öffnen und danach im Browser http://127.0.0.1:8765/ aufrufen.
@@ -56,7 +75,7 @@ Lokale Angaben in /etc/sondercall/config.toml ergänzen. Der Installer erzeugt e
 | `username` und `password` | Nextcloud-Automationsbenutzer und separat widerrufbares App-Passwort. Den Kalender an dieses Konto mit Schreibrecht freigeben. Der Rechteumfang des App-Passworts folgt dem Benutzerkonto. |
 | `zone`, `special`, `country` | Europe/Berlin, DL1250PB und +49 sind vorbelegt. „Küchenzeit“ entspricht der konfigurierten Ortszeit. |
 | `calendar_web` und `contact` | https://dl1250pb.de/#kalender und qso@dl1250pb.de. Die Website gleicht bereits alle 15 Minuten ab. Der Buchungsdienst prüft Nextcloud direkt. |
-| `smtp_host`, `smtp_port`, `smtp_from` | Vorhandenen SMTP-Server und zugelassenen Absender setzen. Port 465 nutzt direkt TLS. Port 587 und andere Ports verlangen STARTTLS. |
+| `smtp_host`, `smtp_port`, `smtp_from` | Vorhandenen SMTP-Server und zugelassenen Absender setzen. Solange Server oder Absender fehlt, pausiert der Versand. Port 465 nutzt direkt TLS. Port 587 und andere Ports verlangen STARTTLS. |
 | `smtp_user` und `smtp_password` | Lokale SMTP-Zugangsdaten. Für ein vorhandenes berechtigtes Relay ohne Anmeldung leer lassen. |
 | `calendar_mail` | Zusätzlicher Bestätigungsempfänger, vorbelegt mit kalender-eintrag@dl1250pb.de. |
 
@@ -105,9 +124,16 @@ Registrierung, eingehenden Kontext, Caller-ID, Sprache und DTMF einzeln testen. 
    | 80 m | 80 | QO100 | 99 |
 
    Betriebsarten: `01` SSB, `02` CW, `03` FM, `04` FT8, `05` FT4, `06` Digital, `07` SAT.
-4. `1` bestätigt verbindlich, `2` wiederholt die Eingabe, `0` bricht ab. In Nextcloud das OP-Rufzeichen als Titel und zum Beispiel `80m, ssb / 10m, digi` als Beschreibung prüfen. Beide Bestätigungspostfächer prüfen. Identische Buchung wiederholen und sicherstellen, dass es nur einen Termin gibt. Eine andere, kollidierende Buchung muss scheitern. Eine direkt anschließende Buchung ist erlaubt. Der öffentliche Kalender kann bis zum nächsten Abgleich hinterherlaufen.
+4. `1` bestätigt verbindlich, `2` wiederholt die Eingabe, `0` bricht ab.
 
 Die Kollisionsprüfung und das Schreiben erfolgen unter einer prozesssicheren Sperre, erst nach `1`. Vor dem Schreiben werden Freigabe und Uhrzeit erneut geprüft. Nicht lesbare Kalendereinträge verhindern eine neue Buchung. Absagen und leere Intervalle blockieren nicht. Eine lokale Sperre auf einer einzelnen aktiven Instanz kann manuelle CalDAV-Schreibzugriffe anderer Nutzer nicht koordinieren. Weitere Nutzer deshalb auf Leserechte beschränken. Manuelles Bearbeiten erfordert eine abgestimmte Wartungssperre und abgelaufene Gespräche.
+
+### Erster Testanruf
+
+1. Von einer Nummer aus anrufen, die in der Webverwaltung als „Freigegeben“ markiert ist und deren Rufnummer am Asterisk-Kanal ankommt. Für den Test eine Teilnehmer-E-Mail hinterlegen, die sich von der Kalenderadresse unterscheidet.
+2. Einen freien Zeitraum in der Zukunft buchen. Für den Test der Erinnerungswarteschlange einen Termin mit mehr als 24 Stunden Vorlauf wählen.
+3. Direkt in Nextcloud das OP-Rufzeichen als Titel und die Kombinationen wie `80m, ssb / 10m, digi` in der Beschreibung prüfen. Beide Bestätigungspostfächer und bei Bedarf die [Mailwarteschlange](#nextcloud-und-smtp) prüfen. Der öffentliche Kalender übernimmt den Termin beim nächsten Abgleich.
+4. Eine identische Buchung darf keinen zweiten Termin anlegen. Eine andere, kollidierende Buchung muss scheitern. Eine direkt anschließende Buchung ist erlaubt.
 
 ### Ansagen
 
@@ -122,7 +148,7 @@ install -o root -g asterisk -m 0640 /tmp/sondercall-prompt.wav "/var/lib/sonderc
 
 ## Aktualisieren
 
-`repository` und `branch` in /etc/sondercall/config.toml fest konfigurieren. Für öffentliche Repositories HTTPS verwenden. Bei privatem Repository `git@github.com:OWNER/REPO.git` und einen nur lesenden Deploy Key für genau dieses Repository setzen. Keine Schreibrechte für Dienstbenutzer vergeben. SSH-Hostschlüssel gegen offizielle Fingerabdrücke prüfen. [GitHub SSH-Fingerabdrücke](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints)
+`repository` und `branch` in /etc/sondercall/config.toml sind auf das Projekt-Repository und `main` voreingestellt. Auch bei Installation per PuTTY bezieht der Update-Worker neue Stände von dort. Für öffentliche Repositories HTTPS verwenden. Bei privatem Repository `git@github.com:OWNER/REPO.git` und einen nur lesenden Deploy Key für genau dieses Repository setzen. Keine Schreibrechte für Dienstbenutzer vergeben. SSH-Hostschlüssel gegen offizielle Fingerabdrücke prüfen. [GitHub SSH-Fingerabdrücke](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints)
 
 ~~~sh
 install -d -o root -g sondercall -m 0750 /etc/sondercall/ssh
@@ -131,7 +157,7 @@ install -o root -g sondercall -m 0640 /PFAD/ZU/GEPRUEFTEN_HOST_KEYS /etc/sonderc
 systemctl restart sondercall-web sondercall-update
 ~~~
 
-1. Nach Review und erfolgreichen GitHub-Prüfungen einen neuen Commit auf main bringen. Für den ersten Update-Test etwa nur VERSION ändern.
+1. Für den ersten Update-Test den installierten Commit auf `main` veröffentlichen. Die Verwaltung sollte bei „Auf Updates prüfen“ nun „Bereits aktuell“ melden. Anschließend nach Review und erfolgreichen GitHub-Prüfungen einen neuen Commit auf `main` bringen, etwa mit einer Änderung nur an `VERSION`.
 2. Im Webinterface „Auf Updates prüfen“ wählen, Status neu laden, Ziel-Commit vergleichen und danach „Update installieren“ klicken.
 3. Der getrennte Worker installiert und prüft das Release in eigener virtueller Umgebung. Erst zur Aktivierung werden neue Anrufe und administrative Schreibzugriffe gesperrt. Der Worker wartet standardmäßig bis zu 180 Sekunden auf bereits laufende Gespräche und Schreibvorgänge. Nach SQLite-Backup und Migration schaltet er den aktiven Verweis atomar um, startet die Webverwaltung neu und vergleicht den laufenden Commit per HTTP. Asterisk bleibt aktiv. Neue Aufrufe des AGI und Mailers verwenden danach den aktiven Stand.
 4. Bei „Bereits aktuell“ gibt es keinen Neustart. Bei einer fehlgeschlagenen Aktivierung wird der vorherige Stand samt SQLite-Backup wiederhergestellt und geprüft. Wenn der Rückfall selbst scheitert, bleiben Buchungen und Änderungen gesperrt und der Worker versucht es erneut. Nach einem Erfolg werden der aktive und der vorherige Release-Stand sowie die fünf jüngsten automatischen SQLite-Sicherungen behalten.
@@ -211,7 +237,7 @@ python3 -m venv .venv
 .venv/bin/pip install --only-binary=:all: -r requirements.txt
 .venv/bin/python -m unittest discover -s tests -v
 .venv/bin/python -m sondercall.manage verify
-bash -n deploy/install.sh && bash -n deploy/install-asterisk.sh
+bash -n deploy/install.sh && bash -n deploy/install-asterisk.sh && bash -n tools/build-putty-installer.sh
 ~~~
 
 Tests verwenden synthetische Rufnummern, lokale Git-Repositories sowie Kalender- und SMTP-Dienste auf Loopback mit Testzertifikat. Der Update-Test schaltet echte Release-Verzeichnisse um. Der Dienstadapter ersetzt systemd. Für die Inbetriebnahme sind Anruf, echte Nextcloud-Testbuchung, SMTP-Zustellung und das erste echte Remote-Update wie oben beschrieben zu prüfen.
