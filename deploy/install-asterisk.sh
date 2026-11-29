@@ -25,8 +25,8 @@ printf '%s\n' "$version" > .version
 make menuselect.makeopts
 menuselect/menuselect --disable BUILD_NATIVE --disable-category MENUSELECT_CORE_SOUNDS \
     --disable-category MENUSELECT_MOH --disable-category MENUSELECT_EXTRA_SOUNDS menuselect.makeopts
-jobs=$(nproc)
-if (( jobs > 2 )); then jobs=2; fi
-make -j"$jobs"
-make install
+# PJPROJECT can start compiling before the output directory exists in parallel builds.
+# Keep compiler diagnostics on stderr even though upstream make suppresses them by default.
+make -j1 REALLY_QUIET=
+make -j1 REALLY_QUIET= install
 /usr/sbin/asterisk -V

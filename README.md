@@ -8,7 +8,7 @@ Berechtigte Funkamateure reservieren DL1250PB per Telefon. Asterisk führt auf D
 
 ## Installation im Proxmox-LXC
 
-Einen dedizierten **unprivilegierten Debian-13-LXC (Trixie)** mit systemd, stabiler LAN-Adresse, DNS und synchronisierter Hostzeit anlegen. Für den Betrieb mit 1 vCPU und 1 GB RAM beginnen. Für den einmaligen Asterisk-Build sind 2 vCPUs, 2 GB RAM, 1 GB Swap und etwa 8 GB Speicher eine praktische Startgröße. Kein Nesting und kein Audiogerät sind erforderlich. Proxmox-HA darf nur eine aktive Instanz starten. Der Wiederanlauf muss dieselben persistenten Daten erreichen.
+Einen dedizierten **unprivilegierten LXC mit Debian 13 (Trixie) oder Ubuntu 26.04 LTS** und systemd, stabiler LAN-Adresse, DNS und synchronisierter Hostzeit verwenden. Für den Betrieb mit 1 vCPU und 1 GB RAM beginnen. Für den einmaligen Asterisk-Build etwa 2 GB RAM, 1 GB Swap und 8 GB Speicher einplanen. Der Build läuft seriell und dauert je nach CPU einige Minuten. Kein Nesting und kein Audiogerät sind erforderlich. Proxmox-HA darf nur eine aktive Instanz starten. Der Wiederanlauf muss dieselben persistenten Daten erreichen.
 
 ### Installation per PuTTY
 
@@ -35,7 +35,14 @@ cd /root/sondercall-src
 bash deploy/install.sh
 ~~~
 
-Beide Installationswege verwenden denselben Projektinstaller. Debian liefert unter anderem Python, Nginx, eSpeak NG und SoX. Der Installer baut Asterisk 22 LTS (22.12.0) aus dem offiziellen Upstream-Commit und PJPROJECT 2.17. Beide Archive haben fest hinterlegte SHA-256-Prüfsummen. Die Build-Pakete stehen in [deploy/install-asterisk.sh](deploy/install-asterisk.sh). Bestehende Asterisk-Konfigurationsdateien bleiben erhalten. Das Skript startet Nginx, Webverwaltung, Update-Worker, Mail- und SIP-Status-Timer. Asterisk erst nach SIP-Einrichtung aktivieren.
+Beide Installationswege verwenden denselben Projektinstaller. Die Distribution liefert unter anderem Python, Nginx, eSpeak NG und SoX. Der Installer baut Asterisk 22 LTS (22.12.0) aus dem offiziellen Upstream-Commit und PJPROJECT 2.17. Beide Archive haben fest hinterlegte SHA-256-Prüfsummen. Die Build-Pakete stehen in [deploy/install-asterisk.sh](deploy/install-asterisk.sh). Bestehende Asterisk-Konfigurationsdateien bleiben erhalten. Das Skript startet Nginx, Webverwaltung, Update-Worker, Mail- und SIP-Status-Timer. Asterisk erst nach SIP-Einrichtung aktivieren.
+
+Wenn eine **Erstinstallation** beim PJPROJECT-Build abgebrochen ist, im vorhandenen Checkout den neuesten Stand holen und den Installer erneut starten.
+
+~~~sh
+cd /root/sondercall-src
+git pull --ff-only origin main && bash deploy/install.sh
+~~~
 
 ### Anmeldung, Tunnel und HTTPS
 

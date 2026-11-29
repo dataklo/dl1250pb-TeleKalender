@@ -35,9 +35,10 @@ if [[ $EUID -ne 0 ]]; then
     fail 'In PuTTY zuerst eine Root-Shell im Container öffnen.'
 fi
 source /etc/os-release
-if [[ $ID != debian || $VERSION_ID != 13 ]]; then
-    fail 'Dieses Skript ist für Debian 13 im Proxmox-LXC vorgesehen.'
-fi
+case "$ID:$VERSION_ID" in
+    debian:13|ubuntu:26.04) ;;
+    *) fail 'Dieses Skript setzt Debian 13 oder Ubuntu 26.04 LTS im Proxmox-LXC voraus.' ;;
+esac
 if [[ ! -d /run/systemd/system ]]; then
     fail 'Der Container muss mit systemd gestartet sein.'
 fi

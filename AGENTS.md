@@ -1,6 +1,6 @@
 # Arbeit an Sondercall-Reservierung
 
-Der Produktivbetrieb läuft in einem dedizierten Debian-13-LXC auf Proxmox. In Cloud-Aufgaben den vorhandenen Checkout verwenden. Zugangsdaten, lokale Konfiguration, Zuordnungen, Laufzeitdaten, Sicherungen und eigene Ansagen bleiben außerhalb von Git und Releases.
+Der Produktivbetrieb läuft in einem dedizierten LXC mit Debian 13 oder Ubuntu 26.04 LTS auf Proxmox. In Cloud-Aufgaben den vorhandenen Checkout verwenden. Zugangsdaten, lokale Konfiguration, Zuordnungen, Laufzeitdaten, Sicherungen und eigene Ansagen bleiben außerhalb von Git und Releases.
 
 - sondercall.agi.conversation nimmt vertrauenswürdige Asterisk-Caller-ID und ein Telefonobjekt mit say, digits und hung_up entgegen. Nach Begrüßung eröffnet 9 eine neue Buchung. Keine PIN oder SMS. Änderungen und Löschungen per E-Mail an qso@dl1250pb.de. Nutzung des Sonderrufzeichens erst nach Eingang der Bestätigung.
 - DTMF: TTMMJJ/HHMM, Start und Ende, optionale Band-/Betriebsartcodes (Raute überspringt), Zusammenfassung, dann 1 bestätigt, 2 wiederholt, 0 bricht ab. Küchenzeit bedeutet konfigurierbare Ortszeit, standardmäßig Europe/Berlin. Doppelte und fehlende Ortszeiten bei der Zeitumstellung abweisen.

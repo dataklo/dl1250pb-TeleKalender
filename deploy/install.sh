@@ -2,6 +2,12 @@
 set -euo pipefail
 umask 0027
 [[ $EUID -eq 0 ]] || { echo 'Installation als root im dedizierten Container ausführen.' >&2; exit 1; }
+source /etc/os-release
+case "$ID:$VERSION_ID" in
+    debian:13|ubuntu:26.04) ;;
+    *) echo 'Die Installation setzt Debian 13 oder Ubuntu 26.04 LTS voraus.' >&2; exit 1 ;;
+esac
+[[ -d /run/systemd/system ]] || { echo 'Der Container muss mit systemd gestartet sein.' >&2; exit 1; }
 cd "$(dirname "$0")/.."
 src=$PWD
 commit=$(git rev-parse --verify 'HEAD^{commit}')
