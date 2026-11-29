@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .booking import UTC, book, parse_date, parse_time
+from .cancellation import CODE_LENGTH, cancel, find_booking
 from .operations import report
 from .settings import Settings
 from .storage import Maintenance, active, admission, normalize
@@ -164,10 +165,41 @@ def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now
                 return
             address = spoken_email(settings.contact or "qso@dl1250pb.de")
             intro = (f"Hallo {spell(call)}. Zum Eintragen neuer Aktivierungen unter deinem Rufzeichen "
-                     f"drücke bitte die neun. Wenn du eine Aktivierung ändern oder löschen willst, "
-                     f"schick bitte eine E-Mail an {address}. "
+                     f"drücke bitte die neun. Zum Absagen mit deinem Absagecode drücke die acht. "
+                     f"Für Änderungen oder Absagen per E-Mail schreibe an {address}. "
                      f"Du darfst {spell(settings.special)} erst nutzen, wenn deine Bestätigung per E-Mail eingetroffen ist.")
-            if field(intro, 1, entry_choice) == "0":
+            choice = field(intro, 1, entry_choice)
+            if choice == "0":
+                return
+            if choice == "8":
+                def lookup(code):
+                    if code == "#":
+                        return None
+                    if not code.isascii() or not code.isdecimal():
+                        raise ValueError("Der Absagecode besteht aus acht Ziffern.")
+                    booking = find_booking(settings, number, call, code, now())
+                    if booking is None:
+                        raise ValueError(f"Mit diesem Code ist keine Absage möglich. Bei Bedarf sende eine E-Mail an {address}.")
+                    return booking
+
+                booking = field("Gib den achtstelligen Absagecode aus der Bestätigungsmail ein. Raute bricht ab.",
+                                CODE_LENGTH, lookup, skip=True)
+                if booking is None:
+                    return
+                start = datetime.fromtimestamp(booking["starts"], UTC)
+                end = datetime.fromtimestamp(booking["ends"], UTC)
+                confirmation_prompt = (f"Dein Termin von {spoken_time(start, settings.tz)} bis {spoken_time(end, settings.tz)}. "
+                                       "Zum verbindlichen Absagen drücke eins. Zum Abbrechen drücke null.")
+                if field(confirmation_prompt, 1, cancellation_confirmation) == "0":
+                    phone.say("Der Termin bleibt bestehen.")
+                elif not phone.hung_up:
+                    result = cancel(settings, number, call, booking, now=now)
+                    if result == "technical":
+                        report(settings.state, "calendar_error")
+                    if result == "cancelled":
+                        phone.say("Dein Termin wurde abgesagt. Der Zeitraum ist wieder frei.")
+                    else:
+                        phone.say(f"Die Absage konnte nicht bestätigt werden. Bitte sende eine E-Mail an {address}.")
                 return
             phone.say(f"Wann möchtest du {spell(settings.special)} nutzen?")
             while True:
@@ -226,8 +258,14 @@ def valid_day(digits, minimum):
 
 
 def entry_choice(digit):
-    if digit not in ("9", "0"):
-        raise ValueError("Bitte drücke neun für eine neue Aktivierung oder null zum Auflegen.")
+    if digit not in ("9", "8", "0"):
+        raise ValueError("Bitte drücke neun für eine neue Aktivierung, acht zum Absagen oder null zum Auflegen.")
+    return digit
+
+
+def cancellation_confirmation(digit):
+    if digit not in ("0", "1"):
+        raise ValueError("Bitte drücke eins zum Absagen oder null zum Abbrechen.")
     return digit
 
 

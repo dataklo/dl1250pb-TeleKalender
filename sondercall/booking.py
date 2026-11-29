@@ -198,7 +198,7 @@ class CalDAVStore:
             or bool(settings.username) != bool(settings.password)
         ):
             raise CalendarError("config")
-        self.url = url._replace(path=url.path.rstrip("/") + "/").geturl()
+        self.configured_url = self.url = url._replace(path=url.path.rstrip("/") + "/").geturl()
         # Nextcloud app passwords use Basic auth, including behind proxies that redirect
         # requests missing credentials instead of returning an authentication challenge.
         self.client = _CalendarClient(
@@ -268,6 +268,48 @@ class CalDAVStore:
         response = self.client.put(self.url + uid + ".ics", payload.decode(), {"If-None-Match": "*", "Content-Type": "text/calendar; charset=utf-8"})
         if response.status not in (201, 204):
             raise CalendarError(calendar_http_reason(response.status, "write"))
+
+    def read_for_cancellation(self, uid, start, end):
+        suffix = uid + ".ics"
+        url = self.url + suffix
+        response = self.client.request(url, "GET")
+        if response.status == 404:
+            original = self.url
+            self.query(start, end)
+            if self.url != original:
+                url = self.url + suffix
+                response = self.client.request(url, "GET")
+        if response.status == 404:
+            return None
+        if response.status != 200:
+            raise CalendarError(calendar_http_reason(response.status))
+        etag = response.headers.get("ETag", "")
+        if len(etag) < 2 or not etag.startswith('"') or not etag.endswith('"'):
+            return None
+        return response.raw, str(response.redirected_to or url), etag
+
+    def delete_verified(self, url, etag):
+        try:
+            response = self.client.request(url, "DELETE", headers={"If-Match": etag})
+        except Exception as failure:
+            if calendar_reason(failure) in ("network", "timeout") and self.absent(url):
+                return True
+            raise
+        if response.status in (404, 412):
+            return False
+        if response.status not in (200, 204):
+            raise CalendarError(calendar_http_reason(response.status, "write"))
+        if self.absent(url):
+            return True
+        raise CalendarError("readback")
+
+    def absent(self, url):
+        target, origin = urlsplit(url), urlsplit(self.configured_url)
+        if (target.scheme != origin.scheme or target.hostname != origin.hostname
+                or (target.port or 443) != (origin.port or 443)
+                or target.username is not None or target.query or target.fragment):
+            raise CalendarError("redirect")
+        return self.client.request(url, "GET").status == 404
 
 
 def _dav_status_reason(status):

@@ -91,7 +91,7 @@ def create_app(settings=None):
     @app.get("/health")
     def health():
         with db(settings.db) as connection:
-            for table in ("numbers", "admin", "jobs", "operator_settings"):
+            for table in ("numbers", "admin", "jobs", "operator_settings", "telephone_bookings", "cancellation_attempts"):
                 connection.execute(f"SELECT * FROM {table} LIMIT 1").fetchone()
         return {"commit": commit}
 

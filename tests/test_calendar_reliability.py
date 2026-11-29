@@ -1,5 +1,7 @@
 import base64
+import hashlib
 import os
+import re
 import ssl
 import subprocess
 import tempfile
@@ -14,7 +16,9 @@ from caldav.lib.error import AuthorizationError
 from lxml import etree
 from niquests import exceptions as http_error
 
+from sondercall.agi import conversation
 from sondercall.booking import CalDAVStore, CalendarError, book, calendar_reason
+from sondercall.cancellation import cancel, cancellation_code, find_booking
 from sondercall.notifications import process
 from sondercall.settings import Settings
 from sondercall.storage import db, migrate
@@ -27,16 +31,22 @@ CS = "DL1ABC"
 AUTH = "Basic " + base64.b64encode(b"fixture:fixture-password").decode()
 
 
+def etag(payload):
+    return f'"{hashlib.sha256(payload).hexdigest()}"'
+
+
 class _DAVHandler(BaseHTTPRequestHandler):
     def _record(self):
         self.server.requests.append((self.command, self.path, self.headers.get("Authorization") == AUTH))
 
-    def _send(self, status, body=b"", *, content_type="text/plain", location=None):
+    def _send(self, status, body=b"", *, content_type="text/plain", location=None, tag=None):
         self.send_response(status)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Content-Type", content_type)
         if location is not None:
             self.send_header("Location", location)
+        if tag is not None:
+            self.send_header("ETag", tag)
         self.end_headers()
         self.wfile.write(body)
 
@@ -55,7 +65,8 @@ class _DAVHandler(BaseHTTPRequestHandler):
             self._send(self.server.redirect_get_status, location=self.server.redirect_get)
             return
         payload = self.server.entries.get(self.path)
-        self._send(200 if payload else 404, payload or b"", content_type="text/calendar")
+        self._send(200 if payload else 404, payload or b"", content_type="text/calendar",
+                   tag=etag(payload) if payload else None)
 
     def do_REPORT(self):
         self._record()
@@ -104,6 +115,34 @@ class _DAVHandler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def do_DELETE(self):
+        self._record()
+        if not self._authorized():
+            return
+        payload = self.server.entries.get(self.path)
+        if not payload:
+            self._send(404)
+        elif self.server.reject_delete or self.headers.get("If-Match") != etag(payload):
+            self._send(412)
+        else:
+            del self.server.entries[self.path]
+            self._send(204)
+
+
+class Phone:
+    hung_up = False
+
+    def __init__(self, *inputs):
+        self.inputs = iter(inputs)
+        self.spoken = []
+
+    def digits(self, prompt, size):
+        self.spoken.append(prompt)
+        return next(self.inputs)
+
+    def say(self, message):
+        self.spoken.append(message)
+
 
 class CalDAVReliabilityTests(unittest.TestCase):
     @classmethod
@@ -145,12 +184,84 @@ class CalDAVReliabilityTests(unittest.TestCase):
         server.redirect_get = None
         server.redirect_get_status = 307
         server.reject_put = None
+        server.reject_delete = False
         self.addCleanup(server.server_close)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(thread.join, 5)
         self.addCleanup(server.shutdown)
         return server
+
+    def test_confirmed_phone_cancellation_releases_the_slot_and_rotates_the_code(self):
+        self.settings.smtp_host = "smtp.example.test"
+        self.settings.smtp_from = "from@example.test"
+        with db(self.settings.db) as connection:
+            connection.execute("UPDATE numbers SET email='operator@example.test' WHERE number=?", (NUMBER,))
+        self.assertEqual(book(self.settings, NUMBER, CS, self.start, self.end), "success")
+        mails = {}
+        process(self.settings, sender=lambda _, address, message: mails.update({address: message.get_content()}))
+        code = re.search(r"Absagecode lautet ([0-9]{8})", mails["operator@example.test"])[1]
+        self.assertNotIn(code, mails[self.settings.calendar_mail])
+        self.assertNotIn(code.encode(), next(iter(self.server.entries.values())))
+        conversation(Phone("8", code, "0"), self.settings, NUMBER)
+        self.assertEqual(len(self.server.entries), 1)
+        phone = Phone("8", code, "1")
+        conversation(phone, self.settings, NUMBER)
+        self.assertIn("Zum verbindlichen Absagen", " ".join(phone.spoken))
+        self.assertIn("Dein Termin wurde abgesagt.", phone.spoken[-1])
+        self.assertFalse(self.server.entries)
+        self.assertEqual(sum(method == "DELETE" for method, _, _ in self.server.requests), 1)
+        self.assertIsNone(find_booking(self.settings, NUMBER, CS, code, datetime.now(timezone.utc)))
+        with db(self.settings.db) as connection:
+            self.assertEqual(connection.execute("SELECT state FROM notifications WHERE kind='reminder'").fetchone()[0],
+                             "discarded")
+            old_nonce = connection.execute("SELECT nonce FROM telephone_bookings").fetchone()[0]
+        self.assertEqual(book(self.settings, NUMBER, CS, self.start, self.end), "success")
+        with db(self.settings.db) as connection:
+            self.assertNotEqual(connection.execute("SELECT nonce FROM telephone_bookings").fetchone()[0], old_nonce)
+            self.assertEqual(connection.execute("SELECT count(*) FROM notifications WHERE state='pending'").fetchone()[0], 3)
+
+    def test_cancellation_respects_identity_attempt_limit_and_calendar_precondition(self):
+        with db(self.settings.db) as connection:
+            connection.execute("UPDATE numbers SET email='operator@example.test' WHERE number=?", (NUMBER,))
+        self.assertEqual(book(self.settings, NUMBER, CS, self.start, self.end), "success")
+        with db(self.settings.db) as connection:
+            row = connection.execute("SELECT * FROM telephone_bookings").fetchone()
+        code = cancellation_code(self.settings, row["uid"], row["nonce"])
+        now = datetime.now(timezone.utc)
+        self.assertIsNone(find_booking(self.settings, "+12025550111", CS, code, now))
+        wrong = "00000000" if code != "00000000" else "11111111"
+        for _ in range(5):
+            self.assertIsNone(find_booking(self.settings, NUMBER, CS, wrong, now))
+        self.assertIsNone(find_booking(self.settings, NUMBER, CS, code, now))
+        self.assertEqual(find_booking(self.settings, NUMBER, CS, code, now + timedelta(minutes=15)), row)
+        path, payload = next(iter(self.server.entries.items()))
+        self.server.entries[path] = payload.replace(b"SUMMARY:DL1ABC", b"SUMMARY:DL9XYZ")
+        self.assertEqual(cancel(self.settings, NUMBER, CS, row), "unavailable")
+        self.assertFalse(any(method == "DELETE" for method, _, _ in self.server.requests))
+        self.server.entries[path] = payload
+        self.server.reject_delete = True
+        self.assertEqual(cancel(self.settings, NUMBER, CS, row), "unavailable")
+        self.assertEqual(len(self.server.entries), 1)
+
+    def test_cancellation_recovers_after_interruption_following_calendar_delete(self):
+        with db(self.settings.db) as connection:
+            connection.execute("UPDATE numbers SET email='operator@example.test' WHERE number=?", (NUMBER,))
+        self.assertEqual(book(self.settings, NUMBER, CS, self.start, self.end), "success")
+        with db(self.settings.db) as connection:
+            row = connection.execute("SELECT * FROM telephone_bookings").fetchone()
+        delete = CalDAVStore.delete_verified
+
+        def interrupted(store, url, tag):
+            self.assertTrue(delete(store, url, tag))
+            raise KeyboardInterrupt
+
+        with patch.object(CalDAVStore, "delete_verified", interrupted), self.assertRaises(KeyboardInterrupt):
+            cancel(self.settings, NUMBER, CS, row)
+        code = cancellation_code(self.settings, row["uid"], row["nonce"])
+        persisted = find_booking(self.settings, NUMBER, CS, code, datetime.now(timezone.utc))
+        self.assertEqual(cancel(self.settings, NUMBER, CS, persisted), "cancelled")
+        self.assertEqual(sum(method == "DELETE" for method, _, _ in self.server.requests), 1)
 
     def test_basic_credentials_and_relative_report_redirect_keep_booking_idempotent(self):
         self.assertEqual(book(self.settings, NUMBER, CS, self.start, self.end), "success")
