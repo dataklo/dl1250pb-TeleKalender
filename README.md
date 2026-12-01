@@ -103,7 +103,7 @@ Das **Live-Protokoll** im Status zeigt die letzten 50 Ereignisse für Telefonbuc
 
 Unter **Status → Wartungsmodus aktivieren** pausieren Telefonbuchungen, Mailversand, Änderungen und Webupdates. Anrufende hören eine Wartungsansage. Beim Einschalten müssen laufende Anrufe und Vorgänge beendet sein. Anmeldung und Status bleiben erreichbar. Mit **Wartungsmodus beenden** setzt der Betrieb wieder ein.
 
-Ein Installationslauf schaltet den Wartungsmodus automatisch ein. Die reine Suche nach Updates läuft ohne Wartungsmodus. Nach einem erfolgreichen Update und geprüftem Dienst endet die automatische Update-Wartung. Bei einem fehlgeschlagenen Update oder einem technischen Fehler beim Kalenderzugriff oder SMTP-Versand bleibt die Anlage bis zur Freigabe unter **Status → Wartungsmodus beenden** in Wartung. Die Verbindungsprüfung steht bei einer Fehlerwartung zur Diagnose zur Verfügung. Belegte Zeiten und abgelehnte Rufnummern lösen keine Fehlerwartung aus.
+Der Worker prüft zunächst, ob das Update im Web eingespielt werden kann. Bei geänderten Systemdateien zeigt er **Systemupdate erkannt** und verweist auf PuTTY. Die Anlage bleibt dabei erreichbar. Ein anschließender Installationslauf schaltet automatisch in Wartung. Nach erfolgreicher Aktivierung und Prüfung des Dienstes endet sie. Bei einer Fehlerwartung kannst du Nextcloud- und SMTP-Einstellungen korrigieren, die Verbindung prüfen und den Betrieb unter **Status → Wartungsmodus beenden** wieder freigeben. Belegte Zeiten und abgelehnte Rufnummern lösen keine Fehlerwartung aus.
 
 Bei Update-Beginn, Update-Abschluss und technischen Störungen geht eine Betriebsmeldung an die unter **Einstellungen → Nextcloud und SMTP** hinterlegte Kalenderadresse (voreingestellt `kalender-eintrag@dl1250pb.de`). Der Mail-Zeitgeber verarbeitet diese Meldungen auch während der Wartung. Ist SMTP vorübergehend nicht erreichbar, bleiben die Meldungen in der Warteschlange. Die Zahl ausstehender Betriebsmeldungen steht unter **Status**.
 
@@ -114,7 +114,7 @@ Die Angaben unter **Einstellungen** in den Abschnitten **Nextcloud**, **SMTP** u
 | Einstellungen | Einzutragen |
 | --- | --- |
 | `calendar` | Endgültige HTTPS-CalDAV-Adresse des schreibbaren Kalenders. Der private CalDAV-Link findet sich im Menü zum betreffenden Nextcloud-Kalender. Typischer Pfad ist `/remote.php/dav/calendars/BENUTZER/KALENDERKENNUNG/`. |
-| `username` und `password` | Nextcloud-Automationsbenutzer und separat widerrufbares App-Passwort. Den Kalender an dieses Konto mit Schreibrecht freigeben. Der Rechteumfang des App-Passworts folgt dem Benutzerkonto. |
+| `username` und `password` | Nextcloud-Automationsbenutzer und separat widerrufbares App-Passwort. Das Konto braucht Schreibrechte für Buchungen und Löschrechte für telefonische Absagen. Der Rechteumfang des App-Passworts folgt dem Benutzerkonto. |
 | `zone`, `special`, `country` | Europe/Berlin, DL1250PB und +49 sind vorbelegt. Die Ansagen verwenden „Ortszeit“ in der konfigurierten Zeitzone. |
 | `calendar_web` und `contact` | https://dl1250pb.de/#kalender und qso@dl1250pb.de. Die Website gleicht bereits alle 15 Minuten ab. Der Buchungsdienst prüft Nextcloud direkt. |
 | `calendar_public` | Öffentlichen HTTPS-Freigabelink aus Nextcloud unter **Nextcloud-Freigabelink für E-Mails** eintragen. Bestätigungen und Erinnerungen weisen bei den jeweiligen Links auf die nahezu sofortige Anzeige in Nextcloud und die Aktualisierung der Projektwebsite alle 15 Minuten hin. |
@@ -195,6 +195,9 @@ Bei einer bestätigten Absage prüft der Dienst die Termineigenschaften und lös
 
    Beide Bestätigungspostfächer und bei Bedarf die [Mailwarteschlange](#nextcloud-und-smtp) prüfen. Der öffentliche Kalender übernimmt den Termin beim nächsten Abgleich.
 4. Eine identische Buchung darf keinen zweiten Termin anlegen. Eine andere, kollidierende Buchung muss scheitern. Eine direkt anschließende Buchung ist erlaubt.
+5. Den eigenen Testtermin vor Beginn mit Taste `8` und dem Code aus der Teilnehmermail absagen. Prüfen, ob der Termin aus Nextcloud verschwindet und ob Teilnehmer und Kalenderadresse die Absagebestätigung erhalten.
+
+Eine Konfigurationssicherung zuerst in einem Testcontainer importieren. Dort SIP-Registrierung, Nextcloud, SMTP und einen vollständigen Anruf mit den vorgesehenen Konten prüfen, bevor der Stand in Betrieb geht.
 
 ### Ansagen
 
@@ -218,9 +221,9 @@ install -o root -g sondercall -m 0640 /PFAD/ZU/GEPRUEFTEN_HOST_KEYS /etc/sonderc
 systemctl restart sondercall-web sondercall-update
 ~~~
 
-1. Für den ersten Update-Test den installierten Commit auf `main` veröffentlichen. Die Verwaltung sollte bei „Auf Updates prüfen“ nun „Bereits aktuell“ melden. Anschließend nach Review und erfolgreichen GitHub-Prüfungen einen neuen Commit auf `main` bringen, etwa mit einer Änderung nur an `VERSION`.
-2. Im Webinterface „Auf Updates prüfen“ wählen, Status neu laden, Ziel-Commit vergleichen und danach „Update installieren“ klicken.
-3. Der getrennte Worker installiert und prüft das Release in eigener virtueller Umgebung. Erst zur Aktivierung werden neue Anrufe und administrative Schreibzugriffe gesperrt. Der Worker wartet standardmäßig bis zu 180 Sekunden auf bereits laufende Gespräche und Schreibvorgänge. Nach SQLite-Backup und Migration schaltet er den aktiven Verweis atomar um, startet die Webverwaltung neu und vergleicht den laufenden Commit per HTTP. Asterisk bleibt aktiv. Neue Aufrufe des AGI und Mailers verwenden danach den aktiven Stand.
+1. Im Webinterface **Auf Updates prüfen** wählen, den angezeigten Ziel-Commit vergleichen und **Update installieren** klicken. Die Fortschrittsanzeige aktualisiert sich im offenen Tab.
+2. Der getrennte Worker prüft zuerst die Systemdateien. Für ein Webupdate installiert er die Abhängigkeiten in einer eigenen virtuellen Umgebung und testet den Stand im Wartungsmodus. Vor der Aktivierung wartet er standardmäßig bis zu 180 Sekunden auf bereits laufende Gespräche und Schreibvorgänge.
+3. Nach SQLite-Backup und Migration schaltet er den aktiven Verweis atomar um, startet die Webverwaltung neu und vergleicht den laufenden Commit direkt über die lokale HTTP-Verbindung. Asterisk bleibt aktiv. Neue Aufrufe des AGI und Mailers verwenden danach den aktiven Stand.
 4. Bei „Bereits aktuell“ gibt es keinen Neustart. Bei einer fehlgeschlagenen Aktivierung wird der vorherige Stand samt SQLite-Backup wiederhergestellt und geprüft. Wenn der Rückfall selbst scheitert, bleiben Buchungen und Änderungen gesperrt und der Worker versucht es erneut. Nach einem Erfolg werden der aktive und der vorherige Release-Stand sowie die fünf jüngsten automatischen SQLite-Sicherungen behalten.
 
 Änderungen unter `deploy/`, am Update-Worker, am SIP-Statussammler oder am SIP-Helfer sind Systemänderungen. Der Worker bricht die automatische Aktivierung ab. Dafür den [Installer im bestehenden LXC erneut ausführen](#einstellungen-im-web). Er aktiviert den neuen Stand erst nach Sicherung und Migration. Wenn Gespräche oder Änderungen laufen, endet der Versuch mit einem Hinweis zum erneuten Start.
@@ -251,6 +254,8 @@ journalctl -u nginx -u sondercall-web -u sondercall-update -u sondercall-mail -n
 
 Unter **Einstellungen → Konfiguration exportieren** das Betreiberpasswort bestätigen und die ZIP-Datei herunterladen. Sie enthält die lokale `config.toml`, die wirksamen Einstellungen als JSON, Rufnummernzuordnungen, gespeicherte Web-SIP-Daten und eine Konfigurationsdatenbank mit Web-Einstellungen und Betreiberkonto. Im Export liegen Zugangsdaten. Für den Download den SSH-Tunnel oder internes HTTPS verwenden und die Datei geschützt aufbewahren.
 
+Unter **Einstellungen → Konfiguration importieren** das zuvor exportierte ZIP wählen, Betreiberpasswort eingeben und die Übernahme bestätigen. Der Import ersetzt die Web-Einstellungen und Rufnummernzuordnungen. Enthaltene Web-SIP-Einstellungen werden zur Übernahme durch Asterisk vorgemerkt. Vor dem Import legt der Dienst eine geschützte ZIP-Sicherung im Verzeichnis `/var/lib/sondercall/config-import-backups/` ab. Beim Wechsel in einen neuen Container dort zuerst das Betreiberpasswort und den lokalen Dienstzugriff einrichten. Für ein vollständiges Rückspielen von Laufzeitdaten und manuell gepflegten Dateien siehe die folgenden Schritte.
+
 Für einen Export mit den tatsächlichen Asterisk-Dateien und der lokalen Projektkonfiguration als root im Container ausführen.
 
 ~~~sh
@@ -263,14 +268,19 @@ Dieses ZIP enthält zusätzlich `system-config.tar.gz` mit `/etc/asterisk/` und 
 Online-Backup mit der SQLite-Backup-API erstellen. Konfiguration, Ansagen und Commit separat sichern. Die Dateien enthalten personenbezogene Angaben und Geheimnisse. Rechte begrenzen und extern verschlüsselt aufbewahren.
 
 ~~~sh
+umask 077
 install -d -m 0700 /root/sondercall-backup
-cd /opt/sondercall/current
-.venv/bin/python -m sondercall.manage backup --destination /root/sondercall-backup/state.sqlite3
-readlink /opt/sondercall/current > /root/sondercall-backup/release
-tar -czf /root/sondercall-backup/local-config.tar.gz \
-    /etc/sondercall /etc/asterisk /var/lib/sondercall-audio/recorded
-chmod 0600 /root/sondercall-backup/*
+backup_dir=$(mktemp -d /root/sondercall-backup/stand-XXXXXXXX) &&
+    cd /opt/sondercall/current &&
+    .venv/bin/python -m sondercall.manage backup --destination "$backup_dir/state.sqlite3" &&
+    .venv/bin/python -m sondercall.manage export-config --destination "$backup_dir/configuration.zip" &&
+    cat COMMIT > "$backup_dir/release" &&
+    tar -C / -czf "$backup_dir/recorded.tar.gz" var/lib/sondercall-audio/recorded
 ~~~
+
+Für die vollständige Wiederherstellung dient `state.sqlite3` aus dem Sicherungsverzeichnis. `configuration.zip` enthält die Web-SIP-Einstellungen und im eingebetteten `system-config.tar.gz` die Systemdateien. `recorded.tar.gz` enthält die eigenen Ansagen.
+
+Für den Regelbetrieb empfiehlt sich eine tägliche Sicherung der konsistenten SQLite-Datenbank, der lokalen Konfiguration und der eigenen Ansagen. Zusätzlich vor größeren Änderungen sichern. Als zweite Kopie eignet sich ein verschlüsseltes Backup auf einem anderen Host oder in einem getrennten Cloud-Konto. Die Dateien vor der Übertragung verschlüsseln und den Wiederherstellungsschlüssel separat sichern. Den Kalender auf dem Nextcloud-Server ebenfalls sichern und das Rückspielen zunächst in einem separaten Container üben.
 
 Für eine manuelle Kalenderänderung laufendes Update beenden, Update-Worker stoppen und `touch /var/lib/sondercall/maintenance` ausführen. Dann anhand `asterisk -rx 'core show channels count'` auslaufende Anrufe prüfen. Erst danach den Kalender bearbeiten. Zum Beenden der Wartung die eigene Sperrdatei entfernen und den Worker wieder starten.
 

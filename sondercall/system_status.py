@@ -94,9 +94,12 @@ def check_calendar(settings):
         }
         now = datetime.now(UTC)
         store.query(now, now + timedelta(hours=1))
-        if (privileges.intersection((DAV + "write", DAV + "all"))
-                or {DAV + "bind", DAV + "write-content"} <= privileges):
-            return "Erreichbar", "Kalenderabfrage erfolgreich. Der Server meldet Schreibrechte."
+        if privileges.intersection((DAV + "write", DAV + "all")):
+            return "Erreichbar", "Kalenderabfrage erfolgreich. Der Server meldet Schreib- und Löschrechte."
+        if {DAV + "bind", DAV + "write-content"} <= privileges:
+            if DAV + "unbind" in privileges:
+                return "Erreichbar", "Kalenderabfrage erfolgreich. Der Server meldet Schreib- und Löschrechte."
+            return "Löschrecht fehlt", "Der Server meldet Schreibrechte. Für telefonische Absagen braucht das Dienstkonto Löschrechte."
         if privileges:
             return "Schreibrecht fehlt", "Die Kalenderfreigabe für das Dienstkonto prüfen."
         return "Erreichbar", "Kalenderabfrage erfolgreich. Der Server meldet keine auswertbaren Schreibrechte."

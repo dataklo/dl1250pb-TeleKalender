@@ -296,6 +296,7 @@ class UpdateTests(unittest.TestCase):
         self.worker.process()
         self.assertEqual(self.phase(), "Bereits aktuell")
         self.assertEqual(self.restarts, [])
+        self.assertFalse(list(self.s.state.glob("operation-*.mail")))
         target = self.release()
         self.enqueue("check")
         self.worker.process()
@@ -319,8 +320,33 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.restarts, [target])
         self.assertFalse((self.s.state / UPDATE_MAINTENANCE).exists())
         self.assertFalse((self.s.state / ERROR_MAINTENANCE).exists())
-        self.assertEqual(len(list(self.s.state.glob("operation-*-update_success-*.mail"))), 2)
+        self.assertEqual(len(list(self.s.state.glob("operation-*-update_success-*.mail"))), 1)
         self.unchanged()
+
+    def test_system_update_is_deferred_without_latching_maintenance(self):
+        installer = self.repo / "deploy/install.sh"
+        installer.write_text(installer.read_text() + "\n# fixture system change\n")
+        target = self.commit()
+        self.enqueue()
+        self.worker.process()
+        self.assertEqual(self.phase(), "Systemupdate erkannt")
+        self.assertEqual(self.worker.current().name, self.previous)
+        self.assertFalse((self.worker.releases / target).exists())
+        self.assertFalse((self.s.state / UPDATE_MAINTENANCE).exists())
+        self.assertFalse((self.s.state / ERROR_MAINTENANCE).exists())
+        with admission(self.s, "calls"):
+            pass
+        self.assertEqual(len(list(self.s.state.glob("operation-*-update_deferred-*.mail"))), 1)
+
+    def test_cleanup_failure_keeps_successful_release_active(self):
+        target = self.release()
+        self.enqueue()
+        with patch.object(self.worker, "prune", side_effect=OSError), self.assertLogs("sondercall.updater"):
+            self.worker.process()
+        self.assertEqual(self.phase(), "Erfolgreich")
+        self.assertEqual(self.worker.current().name, target)
+        self.assertFalse((self.s.state / ERROR_MAINTENANCE).exists())
+        self.assertFalse((self.s.state / UPDATE_MAINTENANCE).exists())
 
     def test_waits_for_live_call_and_drains_before_switch(self):
         target = self.release()

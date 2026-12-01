@@ -3,7 +3,7 @@ import secrets
 import smtplib
 import ssl
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime
 from email.message import EmailMessage
 
@@ -14,6 +14,9 @@ from .storage import Maintenance, admission, db, lock
 
 DAY = 24 * 60 * 60
 WEEK = 7 * DAY
+BATCH_SIZE = 20
+RUN_BUDGET = 60
+RETRY_DELAY = 300
 CANCELLATION_MAIL = "qso@dl1250pb.de"
 SUBJECTS = {
     "confirmation": "Reservierung bestätigt",
@@ -71,7 +74,7 @@ def smtp_session(settings, *, timeout=15):
         client = smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=timeout, context=context)
     else:
         client = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=timeout)
-    with client:
+    try:
         if settings.smtp_port != 465:
             try:
                 client.starttls(context=context)
@@ -80,6 +83,15 @@ def smtp_session(settings, *, timeout=15):
         if settings.smtp_user:
             client.login(settings.smtp_user, settings.smtp_password)
         yield client
+    finally:
+        # A failed QUIT does not change delivery after DATA was accepted. It
+        # must also preserve the original exception when a command failed.
+        with suppress(OSError):
+            if client.sock is not None:
+                client.sock.settimeout(min(timeout, 2))
+                client.quit()
+        with suppress(OSError):
+            client.close()
 
 
 def send(settings, recipient, message):
@@ -87,16 +99,20 @@ def send(settings, recipient, message):
         client.send_message(message, from_addr=settings.smtp_from, to_addrs=[recipient])
 
 
-def send_operations(settings, sender):
+def send_operations(settings, sender, deadline):
     if not settings.calendar_mail:
         return
     try:
         with lock(settings.state, "operation-mail", blocking=False):
-            for pending in sorted(settings.state.glob("operation-*.mail"))[:20]:
+            notices = []
+            for pending in sorted(settings.state.glob("operation-*.mail")):
                 fields = pending.stem.split("-")
-                if len(fields) != 4 or fields[2] not in MESSAGES:
-                    continue
-                subject, body = MESSAGES[fields[2]]
+                if len(fields) == 4 and fields[2] in MESSAGES and pending.is_file() and not pending.is_symlink():
+                    notices.append((pending, fields[2]))
+            for pending, event in notices[:BATCH_SIZE]:
+                if time.monotonic() >= deadline:
+                    return
+                subject, body = MESSAGES[event]
                 message = EmailMessage()
                 message["Subject"] = f"{settings.special} Telefonkalender · {subject}"
                 message["From"] = settings.smtp_from
@@ -155,91 +171,104 @@ def notification_message(settings, row, description, code=None):
     return message
 
 
-def process(settings, *, store_factory=None, sender=send, timestamp=None):
-    from .booking import LEGACY_BOOKING_MARKER, UTC, CalDAVStore, bounds, events, telephone_entry
+def delivery_payload(settings, row, clock, store_factory):
+    from .booking import LEGACY_BOOKING_MARKER, UTC, CalDAVStore, events, matches_telephone_event
 
-    if not settings.smtp_host or not settings.smtp_from:
-        return
-    send_operations(settings, sender)
-    now = int(time.time()) if timestamp is None else timestamp
-    try:
-        with admission(settings, "admin"), lock(settings.state, "mail", blocking=False):
-            with db(settings.db) as connection:
-                connection.execute("DELETE FROM notifications WHERE ends < ?", (now - 90 * 86400,))
-                connection.execute("DELETE FROM telephone_bookings WHERE ends <= ?", (now,))
-                rows = connection.execute(
-                    """SELECT n.*, b.nonce FROM notifications n LEFT JOIN telephone_bookings b
-                       ON b.uid=n.uid AND b.recipient=n.recipient AND b.cancelled=0
-                       WHERE n.state='pending' AND n.due<=? ORDER BY n.due, n.kind!='cancellation' LIMIT 20""", (now,)
-                ).fetchall()
-            for row in rows:
-                failure = "calendar_error"
-                try:
-                    expires = {"confirmation": row["ends"], "reminder_week": row["starts"] - DAY,
-                               "reminder": row["starts"], "code_update": row["starts"],
-                               "cancellation": row["ends"] + 90 * DAY}[row["kind"]]
-                    if expires <= now:
-                        outcome = "discarded"
-                    elif row["kind"] == "cancellation":
-                        # The cancellation transaction queued this only after the calendar verified deletion.
-                        failure = "smtp_error"
-                        sender(settings, row["recipient"], notification_message(settings, row, []))
-                        outcome = "sent"
-                    else:
-                        if store_factory is None:
-                            window = (datetime.fromtimestamp(row["starts"], UTC),
-                                      datetime.fromtimestamp(row["ends"], UTC))
-                            payload = CalDAVStore(settings).read(row["uid"], window=window)
-                        else:
-                            payload = store_factory(settings).read(row["uid"])
-                        if payload is None:
-                            postpone(settings, row, now)
-                            continue
-                        _, entries = events(payload)
-                        if len(entries) != 1:
-                            raise ValueError
-                        event = entries[0]
-                        start, end = bounds(event, settings.tz)
-                        if (str(event.get("UID")) != row["uid"] or str(event.get("SUMMARY")) != row["title"]
-                                or event.get("STATUS") != "CONFIRMED"
-                                or (int(start.timestamp()), int(end.timestamp())) != (row["starts"], row["ends"])):
-                            outcome = "discarded"
-                        else:
-                            description = str(event.get("DESCRIPTION", "")).splitlines()
-                            if description[-1:] == [LEGACY_BOOKING_MARKER]:
-                                description.pop()
-                            code = None
-                            if row["starts"] > now and row["nonce"] and telephone_entry(event):
-                                code = cancellation_code(settings, row["uid"], row["nonce"])
-                            if row["kind"] == "code_update" and not code:
-                                outcome = "discarded"
-                            else:
-                                failure = "smtp_error"
-                                sender(settings, row["recipient"], notification_message(settings, row, description, code))
-                                outcome = "sent"
-                except smtplib.SMTPRecipientsRefused:
-                    postpone(settings, row, now)
-                    log_activity(settings, "E-Mail vom Empfängerserver abgelehnt")
-                    continue
-                except Exception:
-                    postpone(settings, row, now)
-                    report(settings.state, failure)
-                    log_activity(settings, "Mailversand fehlgeschlagen" if failure == "smtp_error" else "Kalenderprüfung für E-Mail fehlgeschlagen")
-                    return
-                with db(settings.db) as connection:
-                    connection.execute(
-                        "UPDATE notifications SET state=? WHERE uid=? AND kind=? AND recipient=?",
-                        (outcome, row["uid"], row["kind"], row["recipient"]),
-                    )
-                if outcome == "sent":
-                    log_activity(settings, f"E-Mail versandt · {SUBJECTS[row['kind']]}")
-    except (Maintenance, BlockingIOError):
-        pass
+    expires = {"confirmation": row["ends"], "reminder_week": row["starts"] - DAY,
+               "reminder": row["starts"], "code_update": row["starts"],
+               "cancellation": row["ends"] + 90 * DAY}[row["kind"]]
+    if expires <= clock():
+        return "discarded", None
+    if row["kind"] == "cancellation":
+        # This notice is queued after a verified delete. A new booking of the
+        # same slot may exist when the notice is eventually sent.
+        return "pending", notification_message(settings, row, [])
+    start = datetime.fromtimestamp(row["starts"], UTC)
+    end = datetime.fromtimestamp(row["ends"], UTC)
+    if store_factory is None:
+        payload = CalDAVStore(settings).read(row["uid"], window=(start, end))
+    else:
+        payload = store_factory(settings).read(row["uid"])
+    now = clock()
+    if expires <= now:
+        return "discarded", None
+    if payload is None:
+        return "pending", None
+    _, entries = events(payload)
+    if len(entries) != 1 or not matches_telephone_event(entries[0], row["uid"], row["title"], start, end, settings.tz):
+        return "discarded", None
+    description = str(entries[0].get("DESCRIPTION", "")).splitlines()
+    if description[-1:] == [LEGACY_BOOKING_MARKER]:
+        description.pop()
+    code = cancellation_code(settings, row["uid"], row["nonce"]) if row["starts"] > now and row["nonce"] else None
+    if row["kind"] == "code_update" and not code:
+        return "discarded", None
+    return "pending", notification_message(settings, row, description, code)
 
 
-def postpone(settings, row, now):
+def finish_delivery(settings, row, state, now):
+    due = now + RETRY_DELAY if state == "pending" else row["due"]
     with db(settings.db) as connection:
         connection.execute(
-            "UPDATE notifications SET due=? WHERE uid=? AND kind=? AND recipient=?",
-            (now + 300, row["uid"], row["kind"], row["recipient"]),
+            """UPDATE notifications SET state=?, due=?
+               WHERE rowid=? AND uid=? AND kind=? AND recipient=? AND state='pending' AND due=?
+               AND (SELECT b.nonce FROM telephone_bookings b WHERE b.uid=notifications.uid
+                    AND b.recipient=notifications.recipient AND b.cancelled=0) IS ?""",
+            (state, due, row["delivery_id"], row["uid"], row["kind"], row["recipient"], row["due"], row["nonce"]),
         )
+
+
+def deliver(settings, row, clock, store_factory, sender):
+    failure = "calendar_error"
+    try:
+        outcome, message = delivery_payload(settings, row, clock, store_factory)
+        if message is not None:
+            failure = "smtp_error"
+            sender(settings, row["recipient"], message)
+            outcome = "sent"
+    except smtplib.SMTPRecipientsRefused as refusal:
+        status = refusal.recipients.get(row["recipient"], (0, b""))[0]
+        outcome = "discarded" if 500 <= status < 600 else "pending"
+        log_activity(settings, "E-Mail dauerhaft abgelehnt" if outcome == "discarded" else "E-Mail vorübergehend abgelehnt")
+    except Exception:
+        finish_delivery(settings, row, "pending", clock())
+        report(settings.state, failure)
+        log_activity(settings, "Mailversand fehlgeschlagen" if failure == "smtp_error" else "Kalenderprüfung für E-Mail fehlgeschlagen")
+        return False
+    finish_delivery(settings, row, outcome, clock())
+    if outcome == "sent":
+        log_activity(settings, f"E-Mail versandt · {SUBJECTS[row['kind']]}")
+    return True
+
+
+def process(settings, *, store_factory=None, sender=send, timestamp=None):
+    if not settings.smtp_host or not settings.smtp_from:
+        return
+    deadline = time.monotonic() + RUN_BUDGET
+    send_operations(settings, sender, deadline)
+
+    def clock():
+        return int(time.time()) if timestamp is None else timestamp
+
+    try:
+        for index in range(BATCH_SIZE):
+            if time.monotonic() >= deadline:
+                return
+            # Release admission and the mail lock between messages so a
+            # cancellation or maintenance transition need not wait for a batch.
+            with admission(settings, "admin"), lock(settings.state, "mail", blocking=False):
+                now = clock()
+                with db(settings.db) as connection:
+                    if not index:
+                        connection.execute("DELETE FROM notifications WHERE ends < ?", (now - 90 * DAY,))
+                        connection.execute("DELETE FROM telephone_bookings WHERE ends <= ?", (now,))
+                    row = connection.execute(
+                        """SELECT n.rowid AS delivery_id, n.*, b.nonce FROM notifications n LEFT JOIN telephone_bookings b
+                           ON b.uid=n.uid AND b.recipient=n.recipient AND b.cancelled=0
+                           WHERE n.state='pending' AND n.due<=?
+                           ORDER BY n.due, n.kind!='cancellation', n.rowid LIMIT 1""", (now,)
+                    ).fetchone()
+                if not row or not deliver(settings, row, clock, store_factory, sender):
+                    return
+    except (Maintenance, BlockingIOError):
+        pass

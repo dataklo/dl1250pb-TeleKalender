@@ -1,4 +1,5 @@
 import json
+import os
 import stat
 import subprocess
 import tempfile
@@ -6,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from sondercall.sip_status import MAX_AGE, UNKNOWN, collect, parse_registration, read_status
+from sondercall.sip_status import MAX_AGE, SNAPSHOT_LIMIT, UNKNOWN, collect, parse_registration, read_status
 
 
 def registrations(*statuses):
@@ -55,4 +56,19 @@ class SIPStatusTest(unittest.TestCase):
                     path.write_text(json.dumps({"status": "registered", "checked_at": checked_at}))
                     self.assertEqual(read_status(path), UNKNOWN)
             path.write_text("{")
+            self.assertEqual(read_status(path), UNKNOWN)
+
+    def test_snapshot_rejects_symlink_fifo_and_oversized_file(self):
+        with tempfile.TemporaryDirectory() as temporary, patch("sondercall.sip_status.time.time", return_value=1000):
+            folder = Path(temporary)
+            path = folder / "status.json"
+            valid = folder / "valid.json"
+            valid.write_text('{"status":"registered","checked_at":1000}')
+            path.symlink_to(valid)
+            self.assertEqual(read_status(path), UNKNOWN)
+            path.unlink()
+            os.mkfifo(path)
+            self.assertEqual(read_status(path), UNKNOWN)
+            path.unlink()
+            path.write_text(valid.read_text().ljust(SNAPSHOT_LIMIT + 1))
             self.assertEqual(read_status(path), UNKNOWN)

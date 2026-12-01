@@ -69,6 +69,7 @@
 
   <form class="settings-card" method="post" action="{{ url_for('save_settings') }}">
     {{ setup_fields('connections') }}
+    {% if repairing_connections %}<p class="notice">Kalender- und Mail-Einstellungen können während der Fehlerwartung korrigiert werden. Prüfe danach die Verbindungen und beende den Wartungsmodus im Status.</p>{% endif %}
     <fieldset>
       <legend>Nextcloud</legend>
       <label for="calendar">CalDAV-Adresse des Kalenders
@@ -176,6 +177,21 @@
       </label>
     </fieldset>
     <button>Konfiguration herunterladen</button>
+  </form>
+  <form id="config-import" class="settings-card" method="post" action="{{ url_for('upload_config') }}" enctype="multipart/form-data">
+    <input type="hidden" name="csrf" value="{{ csrf() }}">
+    <fieldset>
+      <legend>Konfiguration importieren</legend>
+      <p>Der Import ersetzt die gespeicherten Web-Einstellungen und Rufnummernzuordnungen. Enthält das ZIP Web-SIP-Einstellungen, werden sie zur Übernahme vorgemerkt. Vor dem Import wird die bisherige Konfiguration gesichert.</p>
+      <label for="config_archive">Konfigurations-ZIP
+        <input id="config_archive" name="archive" type="file" accept=".zip,application/zip" required>
+      </label>
+      <label for="import_password">Betreiberpasswort bestätigen
+        <input id="import_password" name="import_password" type="password" autocomplete="current-password" required>
+      </label>
+      <label class="settings-checkbox"><input type="checkbox" name="confirmed" value="1" required> Übernahme bestätigen</label>
+    </fieldset>
+    <button>Konfiguration importieren</button>
   </form>
 </div>
 {% endblock %}

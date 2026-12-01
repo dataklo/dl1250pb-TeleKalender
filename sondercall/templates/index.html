@@ -28,6 +28,7 @@
 <div data-live-url="{{ url_for('live_update') }}" data-fragment="update" aria-live="polite">
   {% include 'update_summary.html' %}
 </div>
+<p data-live-feedback role="status" hidden></p>
 {% if updates %}
 <form method="post" action="{{ url_for('update') }}" data-update-form><input type="hidden" name="csrf" value="{{ csrf() }}">
 <button class="quiet" name="action" value="check" {% if (job and not job.finished) or maintenance_enabled() %}disabled{% endif %}>Auf Updates prüfen</button>

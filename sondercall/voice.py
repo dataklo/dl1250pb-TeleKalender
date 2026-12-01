@@ -1,6 +1,7 @@
 """Offline German speech with a per-call Piper worker and eSpeak fallback."""
 
 import json
+import os
 import select
 import subprocess
 import sys
@@ -14,7 +15,8 @@ TIMEOUT = 10
 
 def piper_installed(model=MODEL, python=PIPER_PYTHON):
     return (model.is_file() and model.with_suffix(".onnx.json").is_file()
-            and python.is_file() and (python.parent.parent / "READY").is_file())
+            and python.is_file() and os.access(python, os.X_OK)
+            and (python.parent.parent / "READY").is_file())
 
 
 class PromptVoice:

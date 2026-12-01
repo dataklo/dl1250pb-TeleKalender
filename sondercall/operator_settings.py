@@ -31,7 +31,8 @@ def _url(value, label, schemes):
         return value
     try:
         parsed = urlsplit(value)
-        valid = (parsed.scheme in schemes and parsed.hostname and parsed.username is None
+        valid = (not any(char.isspace() for char in value)
+                 and parsed.scheme in schemes and parsed.hostname and parsed.username is None
                  and parsed.password is None and (parsed.port is None or parsed.port > 0))
     except ValueError:
         valid = False
@@ -95,8 +96,12 @@ def parse_preferences(section, form):
 def validate_field(field, value):
     if field == "calendar":
         value = _url(value, LABELS[field], {"https"})
-        if value and (urlsplit(value).query or urlsplit(value).fragment):
-            raise ValueError("CalDAV-Adresse darf keine Abfrage und kein Fragment enthalten.")
+        if value:
+            parsed = urlsplit(value)
+            if parsed.query or parsed.fragment:
+                raise ValueError("CalDAV-Adresse darf keine Abfrage und kein Fragment enthalten.")
+            if not parsed.path.strip("/"):
+                raise ValueError("CalDAV-Adresse muss den Pfad zum Kalender enthalten.")
         return value
     if field == "calendar_web":
         return _url(value, LABELS[field], {"https", "http"})

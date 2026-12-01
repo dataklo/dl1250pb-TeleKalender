@@ -1,9 +1,11 @@
 import contextlib
 import filecmp
 import json
+import logging
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -19,21 +21,40 @@ from .storage import ERROR_MAINTENANCE, MANUAL_MAINTENANCE, UPDATE_MAINTENANCE, 
 SHA = re.compile(r"[0-9a-f]{40}")
 REMOTE = re.compile(r"(?:https://github\.com/|git@github\.com:)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,127}")
+LOG = logging.getLogger(__name__)
 
 
 class UpdateError(Exception):
     pass
 
 
+class ManualUpdateRequired(UpdateError):
+    pass
+
+
+class NoHealthRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, message, headers, new_url):
+        return None
+
+
 def run(args, *, cwd=None, timeout=120, output=None, failure="Ein externer Prüfschritt ist fehlgeschlagen."):
     environment = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1",
                        GIT_CONFIG_GLOBAL="/dev/null")
     try:
-        result = subprocess.run(args, cwd=cwd, env=environment, check=True, timeout=timeout,
-                                stdout=output or subprocess.PIPE, stderr=subprocess.DEVNULL)
+        with subprocess.Popen(args, cwd=cwd, env=environment, start_new_session=True,
+                              stdout=output or subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+            try:
+                stdout, _ = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.communicate()
+                raise
+            if process.returncode:
+                raise UpdateError(failure)
     except (OSError, subprocess.SubprocessError):
         raise UpdateError(failure) from None
-    return result.stdout
+    return stdout
 
 
 def remote_settings(settings):
@@ -47,12 +68,16 @@ def boot_restart():
 
 
 def boot_health(settings, expected):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoHealthRedirect())
     for _ in range(20):
         try:
-            with urllib.request.urlopen(settings.health_url, timeout=2) as response:
-                if json.load(response)["commit"] == expected:
-                    return
-        except (OSError, ValueError, KeyError):
+            with opener.open(settings.health_url, timeout=2) as response:
+                payload = response.read(4097)
+                if response.status == 200 and len(payload) <= 4096:
+                    data = json.loads(payload)
+                    if isinstance(data, dict) and data.get("commit") == expected:
+                        return
+        except (OSError, ValueError):
             pass
         time.sleep(0.5)
     raise UpdateError("Dienst antwortet nicht mit dem erwarteten Commit.")
@@ -150,7 +175,8 @@ class Worker:
                     or any(not (release / path).is_file() or not (previous / path).is_file()
                            or not filecmp.cmp(release / path, previous / path, shallow=False)
                            for path in protected)):
-                raise UpdateError("Systemdateien geändert. Manuelle Installation erforderlich.")
+                raise ManualUpdateRequired("Systemdateien geändert. Manuelle Installation erforderlich.")
+            record(self.s.state, "update_start")
             (release / "COMMIT").write_text(commit + "\n")
             self.install_dependencies(release)
             self.verify_release(release)
@@ -161,9 +187,8 @@ class Worker:
 
     def install_dependencies(self, release):
         run([sys.executable, "-m", "venv", ".venv"], cwd=release)
-        run([str(release / ".venv/bin/pip"), "install", "--disable-pip-version-check",
-             "--no-input", "--no-cache-dir", "--only-binary=:all:", "-r", "requirements.txt"], cwd=release,
-            timeout=360, failure="Abhängigkeitsinstallation fehlgeschlagen.")
+        run(["bash", "deploy/install-python-packages.sh", str(release / ".venv/bin/python"), "requirements.txt"],
+            cwd=release, timeout=900, failure="Abhängigkeitsinstallation fehlgeschlagen.")
 
     def verify_release(self, release):
         python = str(release / ".venv/bin/python")
@@ -231,7 +256,10 @@ class Worker:
             self.status(job, "Erfolgreich", done=True)
             self.journal.unlink()
             sync_dir(self.journal.parent)
-            self.prune({previous.name, release.name})
+            try:
+                self.prune({previous.name, release.name})
+            except OSError:
+                LOG.warning("Alte Releases oder Sicherungen konnten nicht vollständig bereinigt werden.")
             return True
 
     def prune(self, keep):
@@ -272,8 +300,6 @@ class Worker:
             job_id = job["id"]
             installing = job["action"] == "install"
             try:
-                if installing:
-                    record(self.s.state, "update_start")
                 previous = self.current()
                 self.status(job_id, "Vorbereiten")
                 with tempfile.TemporaryDirectory(prefix="sondercall-git-") as folder:
@@ -282,14 +308,15 @@ class Worker:
                     self.status(job_id, "Vorbereiten", target=commit)
                     if commit == previous.name:
                         self.status(job_id, "Bereits aktuell", done=True)
-                        if installing:
-                            report(self.s.state, "update_success")
                     elif job["action"] == "check":
                         self.status(job_id, "Update verfügbar", done=True)
                     else:
                         release = self.prepare(repo, commit, previous)
                         successful = self.activate(job_id, release, previous)
                         report(self.s.state, "update_success" if successful else "update_error")
+            except ManualUpdateRequired as error:
+                self.status(job_id, "Systemupdate erkannt", done=True, detail=str(error))
+                report(self.s.state, "update_deferred")
             except Exception as error:
                 if installing:
                     report(self.s.state, "update_error")

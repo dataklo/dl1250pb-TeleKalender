@@ -2,6 +2,7 @@ document.querySelectorAll("[data-live-url]").forEach((region) => {
     const panel = region.closest("[data-update-panel]");
     const form = panel?.querySelector("[data-update-form]");
     const feedback = panel?.querySelector("[data-update-feedback]");
+    const liveFeedback = region.parentElement?.querySelector("[data-live-feedback]");
     const maintenanceBanner = document.querySelector("[data-maintenance-banner]");
     let previous = null;
     let reading = false;
@@ -11,6 +12,12 @@ document.querySelectorAll("[data-live-url]").forEach((region) => {
         if (!feedback) return;
         feedback.textContent = message;
         feedback.hidden = !message;
+    }
+
+    function showLiveFeedback(message) {
+        if (!liveFeedback) return;
+        liveFeedback.textContent = message;
+        liveFeedback.hidden = !message;
     }
 
     function syncButtons() {
@@ -28,12 +35,16 @@ document.querySelectorAll("[data-live-url]").forEach((region) => {
         const timeout = setTimeout(() => controller.abort(), 7000);
         try {
             const response = await fetch(region.dataset.liveUrl, {cache: "no-store", signal: controller.signal});
-            if (response.redirected) {
-                showFeedback("Die Sitzung ist abgelaufen. Bitte erneut anmelden.");
+            if (response.redirected || response.status === 401) {
+                showLiveFeedback("Die Sitzung ist abgelaufen. Bitte erneut anmelden.");
                 return;
             }
-            if (!response.ok || response.headers.get("X-Sondercall-Fragment") !== region.dataset.fragment) return;
+            if (!response.ok || response.headers.get("X-Sondercall-Fragment") !== region.dataset.fragment) {
+                showLiveFeedback("Live-Anzeige vorübergehend unterbrochen. Angezeigt wird der letzte Stand.");
+                return;
+            }
             const next = await response.text();
+            showLiveFeedback("");
             if (next !== previous) {
                 region.innerHTML = next;
                 previous = next;
@@ -42,7 +53,7 @@ document.querySelectorAll("[data-live-url]").forEach((region) => {
                 if (maintenanceBanner && maintenance) maintenanceBanner.hidden = maintenance.dataset.maintenance !== "yes";
             }
         } catch {
-            // Keep the last status visible during a temporary restart.
+            showLiveFeedback("Live-Anzeige vorübergehend unterbrochen. Angezeigt wird der letzte Stand.");
         } finally {
             clearTimeout(timeout);
             reading = false;

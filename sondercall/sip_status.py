@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import stat
 import subprocess
 import tempfile
 import time
@@ -10,6 +11,7 @@ from pathlib import Path
 
 SNAPSHOT = Path("/var/lib/sondercall-sip/status.json")
 MAX_AGE = 75
+SNAPSHOT_LIMIT = 1024
 REGISTRATION = re.compile(
     r"\s{2,}(Registered|Unregistered|Rejected)\s+(?:\(exp\. \d+s(?: ago)?\)|0)$"
 )
@@ -75,7 +77,15 @@ def collect(path=SNAPSHOT):
 
 def read_status(path=SNAPSHOT):
     try:
-        snapshot = json.loads(path.read_text())
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > SNAPSHOT_LIMIT:
+                return UNKNOWN
+            data = stream.read(SNAPSHOT_LIMIT + 1)
+            if len(data) > SNAPSHOT_LIMIT:
+                return UNKNOWN
+        snapshot = json.loads(data)
         checked_at = snapshot["checked_at"]
         if type(checked_at) not in (int, float):
             return UNKNOWN
@@ -83,7 +93,7 @@ def read_status(path=SNAPSHOT):
         if not now - MAX_AGE <= checked_at <= now + 10:
             return UNKNOWN
         return STATUSES[snapshot["status"]]
-    except (KeyError, OSError, TypeError, ValueError):
+    except (KeyError, OSError, RecursionError, TypeError, ValueError):
         return UNKNOWN
 
 

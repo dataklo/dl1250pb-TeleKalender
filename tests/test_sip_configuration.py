@@ -93,6 +93,21 @@ class TestSipConfiguration(unittest.TestCase):
         self.assertIn("exten => +491234567890,1,Goto(s,1)", extensions)
         self.assertIn("AGI(sondercall-agi)", extensions)
 
+    def test_selects_transport_for_ipv6_sip_peer(self):
+        values = dict(CONFIG, transport="udp", registrar="[2001:db8::1]:05060", proxy="",
+                      networks="2001:db8::1", external_address="2001:db8::2")
+        pjsip, _ = sip._render(sip.validate(values))
+        self.assertIn(b"bind=[::]:5060\n", pjsip)
+        self.assertIn(b"server_uri=sip:[2001:db8::1]:5060\n", pjsip)
+        self.assertIn(b"external_signaling_address=2001:db8::2\n", pjsip)
+        self.assertIn(b"match=2001:db8::1\n", pjsip)
+        through_proxy = dict(values, registrar="192.0.2.10", proxy="[2001:db8::1]", external_address="")
+        pjsip, _ = sip._render(sip.validate(through_proxy))
+        self.assertIn(b"bind=[::]:5060\n", pjsip)
+        self.assertIn(b"outbound_proxy=sip:[2001:db8::1]\\;lr\n", pjsip)
+        with self.assertRaisesRegex(ValueError, "dieselbe IP-Version"):
+            sip.validate(dict(values, external_address="192.0.2.10"))
+
     def test_unsafe_directives_and_open_networks_rejected(self):
         fields = {
             "transport": ("udp\n#exec /bin/sh", "ws"),

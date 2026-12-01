@@ -101,6 +101,22 @@ def _networks(value, *, hostnames, required, error):
     return "\n".join(items)
 
 
+def _address_version(config):
+    remote = config["proxy"] or config["registrar"]
+    # SIP uses the proxy as the transport peer when it is configured. The
+    # registrar's URI can then use a different address family in SIP headers.
+    peer = remote[1:].split("]", 1)[0] if remote.startswith("[") else remote.split(":", 1)[0]
+    versions = set()
+    for host in (peer, config["external_address"]):
+        try:
+            versions.add(ipaddress.ip_address(host).version)
+        except ValueError:
+            continue
+    if len(versions) > 1:
+        raise ValueError("Die IP-Adresse des SIP-Gegenübers und die externe NAT-Adresse müssen dieselbe IP-Version verwenden.")
+    return next(iter(versions), 4)
+
+
 def validate(config):
     if (
         not isinstance(config, dict) or set(config) - set(FIELDS)
@@ -146,16 +162,18 @@ def validate(config):
             result["external_address"] = _host(result["external_address"])
         except ValueError:
             raise ValueError("Externe NAT-Adresse als Hostname oder IP-Adresse eingeben.") from None
+    _address_version(result)
     return result
 
 
 def _render(config):
     protocol = config["transport"]
     port = 5061 if protocol == "tls" else 5060
+    bind_address = "[::]" if _address_version(config) == 6 else "0.0.0.0"
     parameters = rf"\;transport={protocol}" if protocol != "udp" else ""
     transport = [
         "[sondercall-transport]", "type=transport", f"protocol={protocol}",
-        f"bind=0.0.0.0:{port}",
+        f"bind={bind_address}:{port}",
     ]
     if protocol == "tls":
         transport += ["verify_server=yes", "ca_list_file=/etc/ssl/certs/ca-certificates.crt"]

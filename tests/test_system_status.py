@@ -15,7 +15,7 @@ from werkzeug.security import generate_password_hash
 from sondercall.booking import CalendarError
 from sondercall.calendar_diagnostics import remember_failure
 from sondercall.settings import Settings
-from sondercall.storage import db, migrate
+from sondercall.storage import db, lock, migrate
 from sondercall.system_status import check_calendar, check_smtp, services
 from sondercall.web import create_app
 
@@ -77,17 +77,22 @@ class StatusTests(unittest.TestCase):
         template = """<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
           <d:response><d:propstat><d:status>HTTP/1.1 200 OK</d:status><d:prop>
             <d:resourcetype><d:collection/><c:calendar/></d:resourcetype>
-            <d:current-user-privilege-set><d:privilege><d:PRIVILEGE/></d:privilege></d:current-user-privilege-set>
+            <d:current-user-privilege-set>PRIVILEGES</d:current-user-privilege-set>
           </d:prop></d:propstat></d:response></d:multistatus>"""
         with patch("sondercall.system_status.CalDAVStore") as constructor:
             client = constructor.return_value.client
-            for privilege, label in (("read", "Schreibrecht fehlt"), ("write", "Erreichbar")):
+            cases = [(("read",), "Schreibrecht fehlt"), (("write",), "Erreichbar"),
+                     (("bind", "write-content"), "Löschrecht fehlt"),
+                     (("bind", "write-content", "unbind"), "Erreichbar")]
+            for privileges, label in cases:
                 response = SimpleNamespace(
-                    status=207, tree=etree.fromstring(template.replace("PRIVILEGE", privilege))
+                    status=207, tree=etree.fromstring(template.replace(
+                        "PRIVILEGES", "".join(f"<d:privilege><d:{item}/></d:privilege>" for item in privileges),
+                    )),
                 )
                 client.request.return_value = response
                 self.assertEqual(check_calendar(self.settings)[0], label)
-            self.assertEqual(constructor.return_value.query.call_count, 2)
+            self.assertEqual(constructor.return_value.query.call_count, len(cases))
             self.assertEqual(client.request.call_args.args[1], "PROPFIND")
             self.assertEqual(client.request.call_args.args[-1], {"Depth": "0"})
             constructor.return_value.query.side_effect = CalendarError("permissions")
@@ -96,6 +101,23 @@ class StatusTests(unittest.TestCase):
             self.assertEqual(check_calendar(self.settings)[0], "Anmeldung abgelehnt")
             client.request.side_effect = OSError("calendar-secret")
             self.assertNotIn("calendar-secret", " ".join(check_calendar(self.settings)))
+
+    def test_concurrent_probe_reports_busy_without_entering_maintenance(self):
+        csrf = self.csrf(self.client.get("/login"))
+        self.client.post("/login", data={"csrf": csrf, "password": "status-test-password"})
+        csrf = self.csrf(self.client.get("/status"))
+        with lock(self.settings.state, "status-probe"), patch("sondercall.web.connections") as probe:
+            response = self.client.post("/status", data={"csrf": csrf}, follow_redirects=True)
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("Es läuft bereits eine Verbindungsprüfung.", response.get_data(as_text=True))
+            probe.assert_not_called()
+
+    def test_health_checks_notifications_table_before_reporting_healthy(self):
+        self.assertEqual(self.client.get("/health").status_code, 200)
+        with db(self.settings.db) as connection:
+            connection.execute("ALTER TABLE notifications RENAME TO absent_notifications")
+        with self.assertLogs(self.client.application.logger):
+            self.assertEqual(self.client.get("/health").status_code, 500)
 
     def test_status_shows_booking_stage_without_contact_information_or_credentials(self):
         remember_failure(self.settings.state, "write", "verify")

@@ -3,6 +3,7 @@ import getpass
 import os
 import shutil
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 from werkzeug.security import generate_password_hash
@@ -11,6 +12,25 @@ from .config_export import SYSTEM_PATHS, export_config
 from .settings import Settings
 from .storage import Maintenance, admission, backup, db, lock, migrate
 from .web import create_app
+
+
+@contextmanager
+def private_output(destination):
+    fd, filename = tempfile.mkstemp(dir=destination.parent, prefix=".sondercall-backup-")
+    os.close(fd)
+    temporary = Path(filename)
+    try:
+        yield temporary
+        with temporary.open("rb") as stream:
+            os.fsync(stream.fileno())
+        os.link(temporary, destination)
+        directory_fd = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def main():
@@ -49,15 +69,9 @@ def main():
         try:
             with admission(settings, "admin", allow_manual=True), lock(settings.state, "gate", shared=True, blocking=False):
                 snapshot = export_config(settings, system_paths=SYSTEM_PATHS)
-            with tempfile.NamedTemporaryFile(dir=args.destination.parent, prefix=".sondercall-export-", delete=False) as stream:
-                temporary = Path(stream.name)
-                try:
+            with private_output(args.destination) as target:
+                with target.open("wb") as stream:
                     shutil.copyfileobj(snapshot, stream)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                    os.link(temporary, args.destination)
-                finally:
-                    temporary.unlink(missing_ok=True)
         except FileExistsError:
             cli.error("Die Zieldatei existiert bereits.")
         except (Maintenance, OSError, ValueError):
@@ -67,10 +81,13 @@ def main():
     if args.action == "migrate":
         migrate(settings.db)
     elif args.action == "backup":
-        if not args.destination or args.destination.exists():
+        if not args.destination:
             cli.error("Neues Sicherungsziel mit --destination angeben.")
-        with admission(settings, "admin"):
-            backup(settings.db, args.destination)
+        try:
+            with admission(settings, "admin"), private_output(args.destination) as target:
+                backup(settings.db, target)
+        except FileExistsError:
+            cli.error("Die Zieldatei existiert bereits.")
     elif args.action == "mail-status":
         with db(settings.db) as connection:
             for row in connection.execute("SELECT kind, state, count(*) FROM notifications GROUP BY kind, state"):

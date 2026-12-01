@@ -11,17 +11,18 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from caldav.lib.error import AuthorizationError
 from lxml import etree
 from niquests import exceptions as http_error
 
 from sondercall.agi import conversation
-from sondercall.booking import CalDAVStore, CalendarError, book, calendar_reason
+from sondercall.booking import CalDAVStore, CalendarError, book, calendar_reason, overlaps
 from sondercall.cancellation import cancel, cancellation_code, find_booking
 from sondercall.notifications import process
 from sondercall.settings import Settings
-from sondercall.storage import db, migrate
+from sondercall.storage import ERROR_MAINTENANCE, Maintenance, db, migrate
 
 
 CANONICAL = "/remote.php/dav/calendars/fixture/calendar/"
@@ -66,7 +67,7 @@ class _DAVHandler(BaseHTTPRequestHandler):
             return
         payload = self.server.entries.get(self.path)
         self._send(200 if payload else 404, payload or b"", content_type="text/calendar",
-                   tag=etag(payload) if payload else None)
+                   tag=(self.server.response_etag or etag(payload)) if payload else None)
 
     def do_REPORT(self):
         self._record()
@@ -144,6 +145,44 @@ class Phone:
         self.spoken.append(message)
 
 
+def calendar_event(*lines):
+    return "\r\n".join(("BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "BEGIN:VEVENT",
+                        "UID:dst-test", "DTSTAMP:20261001T100000Z", *lines, "END:VEVENT", "END:VCALENDAR", ""))
+
+
+class CalendarOverlapTests(unittest.TestCase):
+    def test_exact_hours_span_both_clock_changes(self):
+        zone = ZoneInfo("Europe/Berlin")
+        for date, end in (("20270328", "2027-03-28T02:30:00+00:00"),
+                          ("20271031", "2027-10-31T01:30:00+00:00")):
+            with self.subTest(date=date):
+                payload = calendar_event(f"DTSTART;TZID=Europe/Berlin:{date}T013000", "DURATION:PT2H")
+                boundary = datetime.fromisoformat(end)
+                self.assertTrue(overlaps(payload, boundary - timedelta(minutes=15), boundary, zone))
+                self.assertFalse(overlaps(payload, boundary, boundary + timedelta(minutes=15), zone))
+
+    def test_recurring_exact_duration_and_explicit_rdate_period(self):
+        payload = calendar_event(
+            "DTSTART;TZID=Europe/Berlin:20270326T120000", "DURATION:PT24H", "RRULE:FREQ=DAILY;COUNT=2",
+            "RDATE;TZID=Europe/Berlin:20270329T013000", "RDATE;VALUE=PERIOD:20270331T000000Z/20270331T003000Z",
+        )
+        zone = ZoneInfo("Europe/Berlin")
+        for start, expected in (("2027-03-28T10:55:00+00:00", True), ("2027-03-28T11:00:00+00:00", False),
+                                ("2027-03-29T08:00:00+00:00", True), ("2027-03-31T00:25:00+00:00", True),
+                                ("2027-03-31T00:30:00+00:00", False)):
+            with self.subTest(start=start):
+                low = datetime.fromisoformat(start)
+                self.assertEqual(overlaps(payload, low, low + timedelta(minutes=5), zone), expected)
+
+    def test_recurring_local_day_can_be_shorter_than_twenty_four_hours(self):
+        payload = calendar_event("DTSTART;TZID=Europe/Berlin:20270327T120000", "DURATION:P1D",
+                                 "RRULE:FREQ=WEEKLY;COUNT=2")
+        low = datetime(2027, 3, 28, 10, 0, tzinfo=timezone.utc)
+        zone = ZoneInfo("Europe/Berlin")
+        self.assertTrue(overlaps(payload, low - timedelta(minutes=5), low, zone))
+        self.assertFalse(overlaps(payload, low, low + timedelta(minutes=5), zone))
+
+
 class CalDAVReliabilityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -185,6 +224,7 @@ class CalDAVReliabilityTests(unittest.TestCase):
         server.redirect_get_status = 307
         server.reject_put = None
         server.reject_delete = False
+        server.response_etag = None
         self.addCleanup(server.server_close)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -254,6 +294,51 @@ class CalDAVReliabilityTests(unittest.TestCase):
         self.assertEqual(cancel(self.settings, NUMBER, CS, row), "unavailable")
         self.assertEqual(len(self.server.entries), 1)
 
+    def test_only_one_strong_etag_can_authorize_cancellation(self):
+        with db(self.settings.db) as connection:
+            connection.execute("UPDATE numbers SET email='operator@example.test' WHERE number=?", (NUMBER,))
+        self.assertEqual(book(self.settings, NUMBER, CS, self.start, self.end), "success")
+        with db(self.settings.db) as connection:
+            row = connection.execute("SELECT * FROM telephone_bookings").fetchone()
+        actual = etag(next(iter(self.server.entries.values())))
+        for tag in (f"W/{actual}", f'{actual}, "other"', "*"):
+            with self.subTest(tag=tag):
+                self.server.response_etag = tag
+                self.assertEqual(cancel(self.settings, NUMBER, CS, row), "unavailable")
+                self.assertFalse(any(method == "DELETE" for method, _, _ in self.server.requests))
+
+    def test_automatic_fault_blocks_calendar_writes_already_in_progress(self):
+        with db(self.settings.db) as connection:
+            connection.execute("UPDATE numbers SET email='operator@example.test' WHERE number=?", (NUMBER,))
+        marker = self.settings.state / ERROR_MAINTENANCE
+        query = CalDAVStore.query
+
+        def find_then_pause(store, start, end):
+            result = query(store, start, end)
+            marker.touch()
+            return result
+
+        with patch.object(CalDAVStore, "query", find_then_pause), self.assertRaises(Maintenance):
+            book(self.settings, NUMBER, CS, self.start, self.end)
+        self.assertFalse(any(method == "PUT" for method, _, _ in self.server.requests))
+        with db(self.settings.db) as connection:
+            self.assertEqual(connection.execute("SELECT count(*) FROM notifications").fetchone()[0], 0)
+        marker.unlink()
+        self.assertEqual(book(self.settings, NUMBER, CS, self.start, self.end), "success")
+        with db(self.settings.db) as connection:
+            row = connection.execute("SELECT * FROM telephone_bookings").fetchone()
+        read = CalDAVStore.read_for_cancellation
+
+        def read_then_pause(store, uid, start, end):
+            result = read(store, uid, start, end)
+            marker.touch()
+            return result
+
+        with patch.object(CalDAVStore, "read_for_cancellation", read_then_pause), self.assertRaises(Maintenance):
+            cancel(self.settings, NUMBER, CS, row)
+        self.assertFalse(any(method == "DELETE" for method, _, _ in self.server.requests))
+        self.assertEqual(len(self.server.entries), 1)
+
     def test_cancellation_recovers_after_interruption_following_calendar_delete(self):
         with db(self.settings.db) as connection:
             connection.execute("UPDATE numbers SET email='operator@example.test' WHERE number=?", (NUMBER,))
@@ -284,6 +369,9 @@ class CalDAVReliabilityTests(unittest.TestCase):
             with self.subTest(when=when):
                 self.assertIsNone(find_booking(self.settings, NUMBER, CS, code, when))
                 self.assertEqual(cancel(self.settings, NUMBER, CS, row, now=lambda: when), "unavailable")
+        before = self.start - timedelta(seconds=1)
+        times = iter((before, before, self.start))
+        self.assertEqual(cancel(self.settings, NUMBER, CS, row, now=lambda: next(times)), "unavailable")
         self.assertFalse(any(method == "DELETE" for method, _, _ in self.server.requests))
         self.assertEqual(len(self.server.entries), 1)
 

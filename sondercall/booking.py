@@ -1,4 +1,5 @@
 import logging
+import re
 import ssl
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
@@ -8,18 +9,36 @@ import caldav
 import recurring_ical_events
 from caldav.lib import error as dav_error
 from icalendar import Calendar, Event
+from icalendar.parser.ical.calendar import CalendarIcalParser
 from lxml import etree
 from niquests import exceptions as http_error
 
 from .calendar_diagnostics import REASONS, remember_failure
 from .notifications import enqueue
-from .storage import active, lock
+from .storage import ERROR_MAINTENANCE, Maintenance, active, lock
 
 UTC = timezone.utc
 log = logging.getLogger(__name__)
 logging.getLogger("caldav").setLevel(logging.CRITICAL)
 BOOKING_PROPERTY = "X-DL1250PB-BOOKING"
 LEGACY_BOOKING_MARKER = "Telefonische Reservierung"
+STRONG_ETAG = re.compile(r'"[\x21\x23-\x7e\x80-\xff]*"')
+DURATION = re.compile(r"\+?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?")
+EXPANSION_DURATION = "X-DL1250PB-EXPANSION-DURATION"
+
+
+class _CalendarParser(CalendarIcalParser):
+    def handle_property(self, name, params, value, line):
+        super().handle_property(name, params, value, line)
+        if name == "DURATION" and isinstance(self.component, Event):
+            # icalendar normalizes PT24H and P1D to the same timedelta.
+            self.component.original_duration = value
+
+
+class _ParsedCalendar(Calendar):
+    @classmethod
+    def _get_ical_parser(cls, data):
+        return _CalendarParser(data, cls._get_component_factory(), cls.types_factory)
 
 
 class CalendarError(Exception):
@@ -103,12 +122,35 @@ def instant(value, zone):
     raise ValueError("Unbekannter Kalendertyp.")
 
 
-def bounds(event, zone):
+def duration_end(start, raw, zone):
+    match = DURATION.fullmatch(raw)
+    if not match or not any(match.groups()):
+        raise ValueError("Ungültige Kalenderdauer.")
+    weeks, days, hours, minutes, seconds = (int(value or 0) for value in match.groups())
+    elapsed = timedelta(hours=hours, minutes=minutes, seconds=seconds)
+    if not isinstance(start, datetime) and (hours or minutes or seconds):
+        raise ValueError("Ganztägige Dauer muss aus ganzen Tagen bestehen.")
+    # Apply nominal calendar days before advancing by the exact elapsed time.
+    nominal_end = start + timedelta(weeks=weeks, days=days) if weeks or days else start
+    return instant(nominal_end, zone) + elapsed
+
+
+def bounds(event, zone, *, expanded=False):
     start = event.decoded("DTSTART")
     end = event.decoded("DTEND", None)
     duration = event.decoded("DURATION", None)
     if end is not None and duration is not None:
         raise ValueError("DTEND und DURATION sind gleichzeitig gesetzt.")
+    raw_duration = getattr(event, "original_duration", None)
+    if expanded:
+        raw_duration = event.get(EXPANSION_DURATION)
+    if expanded and raw_duration:
+        # RDATE periods carry their own end and take precedence over DURATION.
+        if any(period_end is not None and instant(period_start, zone) == instant(start, zone)
+               for period_start, period_end in event.rdates):
+            raw_duration = None
+    if raw_duration:
+        return instant(start, zone), duration_end(start, raw_duration, zone)
     if end is None:
         default = timedelta(0) if isinstance(start, datetime) else timedelta(days=1)
         if not isinstance(start, datetime) and duration is not None and (duration.seconds or duration.microseconds):
@@ -123,7 +165,7 @@ def bounds(event, zone):
 
 
 def events(payload):
-    calendar = Calendar.from_ical(payload)
+    calendar = _ParsedCalendar.from_ical(payload)
     if not isinstance(calendar, Calendar):
         raise ValueError("Keine Kalenderantwort.")
     components = calendar.walk("VEVENT")
@@ -142,6 +184,9 @@ def events(payload):
 def overlaps(payload, start, end, zone):
     calendar, components = events(payload)
     for event in components:
+        event.pop(EXPANSION_DURATION, None)
+        if raw_duration := getattr(event, "original_duration", None):
+            event.add(EXPANSION_DURATION, raw_duration)
         if event.get("STATUS") != "CANCELLED":
             bounds(event, zone)
         elif "DTSTART" not in event:
@@ -158,7 +203,7 @@ def overlaps(payload, start, end, zone):
     )
     for event in occurrences:
         if event.get("STATUS") != "CANCELLED":
-            low, high = bounds(event, zone)
+            low, high = bounds(event, zone, expanded=True)
             if low < high and low < end and start < high:
                 return True
     return False
@@ -284,11 +329,14 @@ class CalDAVStore:
         if response.status != 200:
             raise CalendarError(calendar_http_reason(response.status))
         etag = response.headers.get("ETag", "")
-        if len(etag) < 2 or not etag.startswith('"') or not etag.endswith('"'):
+        if not STRONG_ETAG.fullmatch(etag):
             return None
         return response.raw, str(response.redirected_to or url), etag
 
     def delete_verified(self, url, etag):
+        self.require_same_origin(url)
+        if not STRONG_ETAG.fullmatch(etag):
+            return False
         try:
             response = self.client.request(url, "DELETE", headers={"If-Match": etag})
         except Exception as failure:
@@ -304,12 +352,15 @@ class CalDAVStore:
         raise CalendarError("readback")
 
     def absent(self, url):
+        self.require_same_origin(url)
+        return self.client.request(url, "GET").status == 404
+
+    def require_same_origin(self, url):
         target, origin = urlsplit(url), urlsplit(self.configured_url)
         if (target.scheme != origin.scheme or target.hostname != origin.hostname
                 or (target.port or 443) != (origin.port or 443)
                 or target.username is not None or target.query or target.fragment):
             raise CalendarError("redirect")
-        return self.client.request(url, "GET").status == 404
 
 
 def _dav_status_reason(status):
@@ -332,6 +383,18 @@ def telephone_entry(event):
             str(event.get("DESCRIPTION", "")).splitlines()[-1:] == [LEGACY_BOOKING_MARKER])
 
 
+def matches_telephone_event(event, uid, call, start, end, zone):
+    return (str(event.get("UID")) == uid and str(event.get("SUMMARY")) == call
+            and telephone_entry(event) and event.get("STATUS") == "CONFIRMED"
+            and not any(key in event for key in ("RRULE", "RDATE", "EXRULE", "EXDATE", "RECURRENCE-ID"))
+            and bounds(event, zone) == (start, end))
+
+
+def require_no_fault(settings):
+    if (settings.state / ERROR_MAINTENANCE).exists():
+        raise Maintenance
+
+
 def book(settings, number, call, start, end, store_factory=CalDAVStore, now=None, *, details=()):
     now = now or (lambda: datetime.now(UTC))
     title = call
@@ -344,17 +407,14 @@ def book(settings, number, call, start, end, store_factory=CalDAVStore, now=None
         if len(components) != 1:
             raise CalendarError("readback")
         event = components[0]
-        if (str(event["UID"]) == uid and str(event.get("SUMMARY")) == title
-                and telephone_entry(event)
-                and event.get("STATUS") == "CONFIRMED"
-                and not any(key in event for key in ("RRULE", "RDATE", "RECURRENCE-ID"))
-                and bounds(event, settings.tz) == (start, end)):
+        if matches_telephone_event(event, uid, title, start, end, settings.tz):
             return True
         raise CalendarError("readback")
 
     stage = "setup"
     try:
         with lock(settings.state, "booking"):
+            require_no_fault(settings)
             if active(settings.db, number) != call:
                 return "denied"
             if end <= start:
@@ -395,10 +455,12 @@ def book(settings, number, call, start, end, store_factory=CalDAVStore, now=None
                 return "denied"
             if start < now():
                 return "invalid"
+            require_no_fault(settings)
             enqueue(settings, uid, number, title, int(start.timestamp()), int(end.timestamp()), int(now().timestamp()))
             if start < now():
                 return "invalid"
             stage = "write"
+            require_no_fault(settings)
             write_failure = None
             try:
                 store.create(uid, calendar.to_ical())
@@ -412,6 +474,8 @@ def book(settings, number, call, start, end, store_factory=CalDAVStore, now=None
                 stage = "write"
                 raise CalendarError(write_failure)
             raise CalendarError("readback")
+    except Maintenance:
+        raise
     except Exception as error:
         reason = calendar_reason(error)
         log.warning("Kalenderbuchung nicht bestätigt. Schritt=%s Grund=%s", stage, reason)

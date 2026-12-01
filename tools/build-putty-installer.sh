@@ -12,6 +12,10 @@ commit=$(git -C "$repo" rev-parse --verify "$ref^{commit}")
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 git -C "$repo" bundle create "$work/project.bundle" "$ref"
+if [[ $(git bundle list-heads "$work/project.bundle" "$ref") != "$commit $ref" ]]; then
+    printf '%s\n' 'Der Branch main hat sich während des Builds geändert. Einfügeskript neu erzeugen.' >&2
+    exit 1
+fi
 read -r checksum _ < <(sha256sum "$work/project.bundle")
 
 cat <<'INSTALLER_HEADER'
@@ -84,7 +88,7 @@ bash "$checkout/deploy/install.sh"
 
 ready=false
 for ((attempt=0; attempt<20; attempt++)); do
-    if response=$(curl --silent --fail --max-time 2 http://127.0.0.1/health) &&
+    if response=$(curl --silent --fail --max-time 2 --noproxy '*' http://127.0.0.1/health) &&
         [[ $response == *"\"commit\":\"$commit\""* ]]; then
         ready=true
         break

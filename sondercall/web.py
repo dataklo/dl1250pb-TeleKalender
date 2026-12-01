@@ -12,6 +12,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from .activity import recent, write as log_activity
 from .calendar_diagnostics import last_failure as last_calendar_failure
 from .config_export import export_config
+from .config_import import MAX_IMPORT_BYTES, ConfigImportError, import_config, publish_pending_sip
 from .notifications import email_address
 from .operator_settings import parse_preferences, store_preferences
 from .settings import Settings, callsign
@@ -58,6 +59,9 @@ def create_app(settings=None):
     def update_maintenance():
         return any((settings.state / name).exists() for name in (UPDATE_MAINTENANCE, "maintenance", "recovery.json"))
 
+    def connection_maintenance():
+        return manual_maintenance.exists() or update_maintenance()
+
     app.jinja_env.globals["maintenance_enabled"] = lambda: (
         manual_maintenance.exists() or error_maintenance.exists() or update_maintenance()
     )
@@ -78,6 +82,8 @@ def create_app(settings=None):
                         return redirect(url_for("login"))
                     abort(401)
         if request.method == "POST":
+            if request.endpoint == "upload_config":
+                request.max_content_length = MAX_IMPORT_BYTES + 32 * 1024
             token = request.form.get("csrf", "")
             expected = session.get("csrf", "")
             if not expected or not hmac.compare_digest(token.encode(), expected.encode()):
@@ -93,7 +99,8 @@ def create_app(settings=None):
     @app.get("/health")
     def health():
         with db(settings.db) as connection:
-            for table in ("numbers", "admin", "jobs", "operator_settings", "telephone_bookings", "cancellation_attempts", "activity"):
+            for table in ("numbers", "admin", "attempts", "jobs", "operator_settings", "telephone_bookings",
+                          "cancellation_attempts", "notifications", "activity"):
                 connection.execute(f"SELECT * FROM {table} LIMIT 1").fetchone()
         return {"commit": commit}
 
@@ -174,17 +181,18 @@ def create_app(settings=None):
     @app.post("/status")
     def check_status():
         active = current_settings()
-        try:
-            with admission(settings, "admin", allow_manual=True), lock(settings.state, "status-probe", blocking=False):
-                if manual_maintenance.exists() or update_maintenance():
-                    raise Maintenance
-                results = connections(active)
-                session["status_check"] = {
-                    "at": datetime.now(active.tz).strftime("%d.%m.%Y %H:%M:%S %Z"),
-                    "results": results,
-                }
-        except BlockingIOError:
-            flash("Es läuft bereits eine Verbindungsprüfung.")
+        with admission(settings, "admin", allow_manual=True):
+            if connection_maintenance():
+                raise Maintenance
+            try:
+                with lock(settings.state, "status-probe", blocking=False):
+                    results = connections(active)
+                    session["status_check"] = {
+                        "at": datetime.now(active.tz).strftime("%d.%m.%Y %H:%M:%S %Z"),
+                        "results": results,
+                    }
+            except BlockingIOError:
+                flash("Es läuft bereits eine Verbindungsprüfung.")
         return redirect(url_for("status"), code=303)
 
     @app.post("/maintenance")
@@ -228,6 +236,7 @@ def create_app(settings=None):
                 sip_state = "SIP-Konfiguration konnte nicht übernommen werden. Den Dienststatus prüfen."
         return render_template(
             "settings.html", settings=replace(active, secret="", password="", smtp_password=""),
+            repairing_connections=error_maintenance.exists() and not connection_maintenance(),
             sip=sip, sip_state=sip_state, saved_secrets={
                 "sip": has_sip_password, "calendar": bool(active.password), "smtp": bool(active.smtp_password),
             },
@@ -236,9 +245,13 @@ def create_app(settings=None):
     @app.post("/settings")
     def save_settings():
         section = request.form.get("section")
-        with admission(settings, "admin"):
+        connection_settings = section == "connections"
+        with admission(settings, "admin", allow_manual=connection_settings):
+            if connection_settings and connection_maintenance():
+                raise Maintenance
             try:
                 if section == "sip":
+                    publish_pending_sip(settings)
                     with lock(settings.state, "sip-request"):
                         pending = read_sip_request(settings.state)
                         values = {key.removeprefix("sip_"): value for key, value in request.form.items()
@@ -276,14 +289,18 @@ def create_app(settings=None):
         flash("Passwort geändert. Bitte erneut anmelden.")
         return redirect(url_for("login"), code=303)
 
+    def operator_password_is_valid(password):
+        if not password or len(password) > 1024:
+            return False
+        with db(settings.db) as connection:
+            admin = connection.execute("SELECT password FROM admin WHERE id=1").fetchone()
+        return bool(admin and check_password_hash(admin[0], password))
+
     @app.post("/settings/export")
     def download_config():
-        password = request.form.get("export_password", "")
         try:
             with admission(settings, "admin", allow_manual=True):
-                with db(settings.db) as connection:
-                    admin = connection.execute("SELECT password FROM admin WHERE id=1").fetchone()
-                if not admin or len(password) > 1024 or not check_password_hash(admin[0], password):
+                if not operator_password_is_valid(request.form.get("export_password", "")):
                     flash("Betreiberpasswort für den Export ist falsch.")
                     return redirect(url_for("settings_page", _anchor="config-export"), code=303)
                 snapshot = export_config(settings)
@@ -292,6 +309,31 @@ def create_app(settings=None):
             return redirect(url_for("settings_page", _anchor="config-export"), code=303)
         filename = datetime.now(current_settings().tz).strftime("sondercall-konfiguration-%Y-%m-%d.zip")
         return send_file(snapshot, mimetype="application/zip", as_attachment=True, download_name=filename)
+
+    @app.post("/settings/import")
+    def upload_config():
+        back = url_for("settings_page", _anchor="config-import")
+        archive = request.files.get("archive")
+        if not archive or not archive.filename or request.form.get("confirmed") != "1":
+            flash("Konfigurations-ZIP auswählen und die Übernahme bestätigen.")
+            return redirect(back, code=303)
+        try:
+            if not operator_password_is_valid(request.form.get("import_password", "")):
+                flash("Betreiberpasswort für den Import ist falsch.")
+                return redirect(back, code=303)
+            snapshot = import_config(settings, archive.stream)
+        except ConfigImportError as error:
+            flash(str(error))
+        except (OSError, sqlite3.Error):
+            flash("Die Konfiguration konnte nicht importiert werden.")
+        else:
+            session.pop("status_check", None)
+            flash(f"Konfiguration importiert. Sicherung vor dem Import: {snapshot.name}")
+        return redirect(back, code=303)
+
+    @app.errorhandler(413)
+    def upload_too_large(_):
+        return render_template("message.html", message="Die Datei oder Anfrage ist zu groß."), 413
 
     @app.errorhandler(Maintenance)
     def maintenance(_):

@@ -3,7 +3,7 @@ import os
 import re
 import sqlite3
 import stat
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 def normalize(value, country):
@@ -38,6 +38,19 @@ def db(path):
         connection.close()
 
 
+def migration_statements(script):
+    statement = ""
+    parts = script.split(";")
+    for part in parts[:-1]:
+        statement += part + ";"
+        if sqlite3.complete_statement(statement):
+            yield statement
+            statement = ""
+    statement += parts[-1]
+    if statement.strip():
+        yield statement
+
+
 def migrate(path, directory=None):
     directory = directory or Path(__file__).with_name("migrations")
     migrations = sorted(directory.glob("*.sql"))
@@ -45,15 +58,16 @@ def migrate(path, directory=None):
     if not versions or versions != list(range(1, len(versions) + 1)):
         raise ValueError("Ungültige Migrationsfolge.")
     with db(path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         if version > versions[-1]:
             raise ValueError("Datenbankschema ist neuer als die Anwendung.")
         for file, target in zip(migrations, versions):
             if target > version:
-                connection.executescript(
-                    "BEGIN IMMEDIATE;\n" + file.read_text() +
-                    f"\nPRAGMA user_version = {target};\nCOMMIT;"
-                )
+                # executescript would commit before running the migration and release the lock.
+                for statement in migration_statements(file.read_text()):
+                    connection.execute(statement)
+                connection.execute(f"PRAGMA user_version = {target}")
 
 
 def backup(source, destination):
@@ -85,17 +99,18 @@ ERROR_MAINTENANCE = "maintenance-error"
 
 @contextmanager
 def admission(settings, name, *, allow_manual=False):
-    try:
-        with lock(settings.state, name, shared=True, blocking=False):
+    with ExitStack() as held:
+        try:
+            held.enter_context(lock(settings.state, name, shared=True, blocking=False))
             with lock(settings.state, "gate", shared=True, blocking=False):
                 markers = ("maintenance", "recovery.json")
                 if not allow_manual:
                     markers += (MANUAL_MAINTENANCE, UPDATE_MAINTENANCE, ERROR_MAINTENANCE)
                 if any((settings.state / item).exists() for item in markers):
                     raise Maintenance
-            yield
-    except BlockingIOError as error:
-        raise Maintenance from error
+        except BlockingIOError as error:
+            raise Maintenance from error
+        yield
 
 
 def active(path, number):

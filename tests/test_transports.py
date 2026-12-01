@@ -92,7 +92,7 @@ class SMTPHandler(socketserver.BaseRequestHandler):
                     self.server.received = body
                     connection.sendall(b"250 queued\r\n")
                 elif command.upper() == b"QUIT\r\n":
-                    connection.sendall(b"221 bye\r\n")
+                    connection.sendall(getattr(self.server, "quit_reply", b"221 bye\r\n"))
                     return
                 else:
                     connection.sendall(b"530 TLS required\r\n")
@@ -174,3 +174,18 @@ class TransportTests(unittest.TestCase):
             send(settings, "om@example.test", message)
         self.assertIn(b"om@example.test", server.recipient)
         self.assertIn(b"80m, ssb", server.received)
+
+    def test_real_smtp_quit_error_after_acceptance_does_not_cancel_delivery(self):
+        server = socketserver.TCPServer(("127.0.0.1", 0), SMTPHandler)
+        server.context = self.context
+        server.quit_reply = b"421 timeout\r\n"
+        self.server(server)
+        settings = Settings(smtp_host="127.0.0.1", smtp_port=server.server_address[1],
+                            smtp_from="sender@example.test")
+        message = EmailMessage()
+        message["From"] = settings.smtp_from
+        message["To"] = "om@example.test"
+        message.set_content("Booking received")
+        with patch.dict(os.environ, {"SSL_CERT_FILE": self.cert}):
+            send(settings, "om@example.test", message)
+        self.assertIn(b"Booking received", server.received)

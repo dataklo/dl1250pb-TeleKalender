@@ -22,6 +22,10 @@ def write_json(archive, name, value):
     archive.writestr(name, json.dumps(value, ensure_ascii=False, indent=2) + "\n")
 
 
+def toml_value(value):
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
 def export_config(settings, *, system_paths=()):
     with lock(settings.state, "sip-request"), db(settings.db) as connection:
         connection.execute("BEGIN")
@@ -36,8 +40,7 @@ def export_config(settings, *, system_paths=()):
                    if row["name"] in allowed}
     output = io.BytesIO()
     with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
-        archive.writestr("config.toml", "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n"
-                                                 for key, value in base.items()))
+        archive.writestr("config.toml", "".join(f"{key} = {toml_value(value)}\n" for key, value in base.items()))
         write_json(archive, "einstellungen.json", {**base, **preferences})
         write_json(archive, "rufnummern.json", [dict(row) for row in tables["numbers"]])
         if sip:

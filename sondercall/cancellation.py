@@ -1,7 +1,7 @@
 import hmac
 from datetime import datetime, timezone
 
-from .storage import active, db, lock
+from .storage import Maintenance, active, db, lock
 
 CODE_LENGTH = 6
 CODE_BLOCK = 3
@@ -32,12 +32,13 @@ def find_booking(settings, number, call, code, now):
 
 
 def cancel(settings, number, call, booking, *, now=None, store_factory=None):
-    from .booking import CalDAVStore, bounds, events, telephone_entry
+    from .booking import CalDAVStore, events, matches_telephone_event, require_no_fault
 
     now = now or (lambda: datetime.now(timezone.utc))
     store_factory = store_factory or CalDAVStore
     uid = booking["uid"]
     with lock(settings.state, "booking"), lock(settings.state, "mail"), db(settings.db) as connection:
+        require_no_fault(settings)
         current = connection.execute("SELECT * FROM telephone_bookings WHERE uid=?", (uid,)).fetchone()
         if (current != booking or current["number"] != number or current["call"] != call
                 or current["cancelled"] or current["starts"] <= now().timestamp() or active(settings.db, number) != call):
@@ -52,22 +53,23 @@ def cancel(settings, number, call, booking, *, now=None, store_factory=None):
                 return "unavailable"
             if resource is not None:
                 payload, url, etag = resource
-                _, entries = events(payload)
-                if len(entries) != 1:
+                calendar, entries = events(payload)
+                if (len(entries) != 1 or any(component.name not in ("VEVENT", "VTIMEZONE")
+                                            for component in calendar.subcomponents)
+                        or not matches_telephone_event(entries[0], uid, call, start, end, settings.tz)
+                        or start <= now()):
                     return "unavailable"
-                event = entries[0]
-                if (str(event.get("UID")) != uid or str(event.get("SUMMARY")) != call
-                        or not telephone_entry(event) or event.get("STATUS") != "CONFIRMED"
-                        or any(key in event for key in ("RRULE", "RDATE", "RECURRENCE-ID"))
-                        or bounds(event, settings.tz) != (start, end) or start <= now()):
-                    return "unavailable"
+                require_no_fault(settings)
                 # Keep evidence of the chosen resource if the process stops after DELETE.
                 connection.execute("UPDATE telephone_bookings SET delete_calendar=?, delete_url=? WHERE uid=?",
                                    (store.configured_url, url, uid))
                 connection.commit()
-                if not store.delete_verified(url, etag):
+                require_no_fault(settings)
+                if start <= now() or not store.delete_verified(url, etag):
                     connection.execute("UPDATE telephone_bookings SET delete_calendar='', delete_url='' WHERE uid=?", (uid,))
                     return "unavailable"
+        except Maintenance:
+            raise
         except Exception:
             return "technical"
         connection.execute("UPDATE telephone_bookings SET cancelled=1, delete_calendar='', delete_url='' WHERE uid=?", (uid,))

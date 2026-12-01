@@ -22,6 +22,7 @@ class VoiceTests(unittest.TestCase):
         self.python = self.folder / "runtime/bin/python"
         self.python.parent.mkdir(parents=True)
         self.python.touch()
+        self.python.chmod(0o755)
 
     def provision_model(self):
         self.model.touch()
@@ -78,6 +79,11 @@ class VoiceTests(unittest.TestCase):
             voice.render("Ersatzansage", self.target)
         start.assert_not_called()
         normalize.assert_called_once_with(b"espeak-audio", self.target)
+
+    def test_nonexecutable_piper_runtime_does_not_claim_to_be_ready(self):
+        self.provision_model()
+        self.python.chmod(0o644)
+        self.assertFalse(PromptVoice(self.model, self.python).use_piper)
 
     def test_sox_outputs_signed_mono_pcm_for_asterisk(self):
         with patch("sondercall.voice.subprocess.run") as run:

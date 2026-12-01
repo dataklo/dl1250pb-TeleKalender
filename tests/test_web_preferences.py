@@ -14,7 +14,7 @@ from werkzeug.security import generate_password_hash
 from sondercall.config_export import export_config
 from sondercall.settings import Settings
 from sondercall.sip_configuration import read_request
-from sondercall.storage import db, migrate
+from sondercall.storage import ERROR_MAINTENANCE, MANUAL_MAINTENANCE, UPDATE_MAINTENANCE, db, migrate
 from sondercall.web import create_app
 
 
@@ -111,6 +111,28 @@ class WebPreferencesTests(unittest.TestCase):
         self.assertIn("CalDAV-Adresse ist ungültig.", response.get_data(as_text=True))
         self.assertNotIn(b"user:private", response.data)
         self.assertEqual(Settings.load(self.path).smtp_port, 587)
+        response = self.submit("connections", calendar="https://calendar.example.test///")
+        self.assertIn("CalDAV-Adresse muss den Pfad zum Kalender enthalten.", response.get_data(as_text=True))
+        response = self.submit("connections", calendar="https://calendar.example.test/spaced path")
+        self.assertIn("CalDAV-Adresse ist ungültig.", response.get_data(as_text=True))
+        self.assertEqual(Settings.load(self.path).calendar, self.base.calendar)
+
+    def test_connections_can_be_repaired_during_error_maintenance_only(self):
+        self.login()
+        (self.state / ERROR_MAINTENANCE).touch()
+        page = self.client.get("/settings").get_data(as_text=True)
+        self.assertIn("Kalender- und Mail-Einstellungen können während der Fehlerwartung korrigiert werden", page)
+        response = self.submit("connections", smtp_host="corrected.example.test")
+        self.assertIn("Einstellungen gespeichert.", response.get_data(as_text=True))
+        self.assertTrue((self.state / ERROR_MAINTENANCE).exists())
+        self.assertEqual(self.submit("operation", special="DL1TEST").status_code, 503)
+        for marker in (MANUAL_MAINTENANCE, UPDATE_MAINTENANCE):
+            with self.subTest(marker=marker):
+                path = self.state / marker
+                path.touch()
+                self.assertEqual(self.submit("connections", smtp_host="blocked.example.test").status_code, 503)
+                path.unlink()
+        self.assertEqual(Settings.load(self.path).smtp_host, "corrected.example.test")
 
     def test_keeps_direct_public_calendar_link_separate_from_caldav(self):
         self.login()
@@ -164,9 +186,11 @@ class WebPreferencesTests(unittest.TestCase):
         directory = self.state / "asterisk"
         directory.mkdir()
         (directory / "pjsip.conf").write_text("; manual fixture configuration\n")
+        self.base.password = "fixture-\x7f-🖖"
         with ZipFile(export_config(self.base, system_paths=(directory,))) as archive:
             self.assertTrue(json.loads(archive.read("export.json"))["system_files_included"])
             self.assertNotIn("sip-request.json", archive.namelist())
+            self.assertEqual(tomllib.loads(archive.read("config.toml").decode())["password"], self.base.password)
             with tarfile.open(fileobj=io.BytesIO(archive.read("system-config.tar.gz")), mode="r:gz") as system:
                 path = str(directory / "pjsip.conf").lstrip("/")
                 self.assertEqual(system.extractfile(path).read(), b"; manual fixture configuration\n")

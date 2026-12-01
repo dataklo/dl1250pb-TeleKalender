@@ -329,6 +329,7 @@ if [[ -n $previous && ( $previous != "releases/$commit" ||
             if [[ $reverted == true ]] &&
                 systemctl start sondercall-web.service sondercall-update.service &&
                 check_web "${previous#releases/}" http://127.0.0.1:8765/health &&
+                check_web "${previous#releases/}" http://127.0.0.1/health &&
                 sync -f "$root" "$bootstrap_root" "$state"; then
                 rm -f -- "$maintenance"
                 printf '%s\n' 'Vorheriger Stand wieder aktiv.' >&2
@@ -374,6 +375,9 @@ else
     check_database_access
     systemctl enable --now "${units[@]}"
     "$src/deploy/install-http-proxy.sh"
+    check_web "$commit" http://127.0.0.1:8765/health &&
+        check_web "$commit" http://127.0.0.1/health ||
+        fail 'Die Webverwaltung meldet den installierten Stand nicht.'
     printf 'Installiert: %s\nSIP in der Webverwaltung unter Einstellungen einrichten.\n' "$commit"
 fi
 
