@@ -107,3 +107,5 @@ header nav a[aria-current="page"] {
 .activity-log{max-height:24rem;overflow:auto;list-style:none;margin:0;padding:0}
 .activity-log li{display:flex;gap:.8rem;flex-wrap:wrap;padding:.5rem 0;border-bottom:1px solid #e3e9e5}
 .activity-log time{font-size:.9rem;color:#41554a;min-width:12rem}
+.call-log li{align-items:baseline}
+.call-log strong{overflow-wrap:anywhere;min-width:min(10rem,100%)}

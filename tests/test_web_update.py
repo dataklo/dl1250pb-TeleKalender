@@ -9,10 +9,11 @@ import time
 import unittest
 from datetime import timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from werkzeug.security import generate_password_hash
 
+from sondercall.agi import conversation
 from sondercall.settings import Settings
 from sondercall.storage import ERROR_MAINTENANCE, MANUAL_MAINTENANCE, UPDATE_MAINTENANCE, Maintenance, admission, backup, db, lock, migrate
 from sondercall.updater import UpdateError, Worker, atomic_json
@@ -79,6 +80,27 @@ class WebTests(unittest.TestCase):
         for _ in range(8):
             self.assertEqual(self.client.post("/login", data={"csrf": csrf, "password": "wrong"}).status_code, 401)
         self.assertEqual(self.client.post("/login", data={"csrf": csrf, "password": PASSWORD}).status_code, 429)
+
+    def test_operator_can_see_new_calls_live(self):
+        for path in ("/calls", "/calls/live"):
+            self.assertEqual(self.client.get(path).status_code, 302)
+        csrf = self.login()
+        page = self.client.get("/calls")
+        self.assertIn(b'data-live-url="/calls/live"', page.data)
+        self.assertIn(b"Bisher sind keine Anrufe erfasst", page.data)
+        with db(self.settings.db) as connection:
+            connection.execute("INSERT INTO numbers(number,call,active,note) VALUES(?, 'DL1ABC',1,'')", (NUMBER,))
+        phone = Mock(hung_up=False)
+        phone.digits.return_value = "0"
+        conversation(phone, self.settings, NUMBER)
+        fragment = self.client.get("/calls/live")
+        self.assertEqual(fragment.headers["X-Sondercall-Fragment"], "calls")
+        self.assertEqual(fragment.headers["Cache-Control"], "no-store")
+        for item in (NUMBER.encode(), b"DL1ABC", b"Freigegeben"):
+            self.assertIn(item, fragment.data)
+        self.assertNotIn(NUMBER.encode(), self.client.get("/status/live").data)
+        self.client.post("/logout", data={"csrf": csrf})
+        self.assertNotIn(NUMBER.encode(), self.client.get("/calls/live").data)
 
     def test_crud_filter_validation_and_persistence(self):
         csrf = self.login()

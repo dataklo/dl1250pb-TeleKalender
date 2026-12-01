@@ -36,6 +36,10 @@ document.querySelectorAll("[data-live-url]").forEach((region) => {
         try {
             const response = await fetch(region.dataset.liveUrl, {cache: "no-store", signal: controller.signal});
             if (response.redirected || response.status === 401) {
+                if (region.hasAttribute("data-clear-on-session-end")) {
+                    region.replaceChildren();
+                    previous = null;
+                }
                 showLiveFeedback("Die Sitzung ist abgelaufen. Bitte erneut anmelden.");
                 return;
             }

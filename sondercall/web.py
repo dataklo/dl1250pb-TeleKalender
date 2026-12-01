@@ -10,6 +10,7 @@ from flask import Flask, abort, flash, g, redirect, render_template, request, se
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from .activity import recent, write as log_activity
+from .call_log import recent as recent_calls
 from .calendar_diagnostics import last_failure as last_calendar_failure
 from .config_export import export_config
 from .config_import import MAX_IMPORT_BYTES, ConfigImportError, import_config, publish_pending_sip
@@ -100,7 +101,7 @@ def create_app(settings=None):
     def health():
         with db(settings.db) as connection:
             for table in ("numbers", "admin", "attempts", "jobs", "operator_settings", "telephone_bookings",
-                          "cancellation_attempts", "notifications", "activity"):
+                          "cancellation_attempts", "notifications", "activity", "call_log"):
                 connection.execute(f"SELECT * FROM {table} LIMIT 1").fetchone()
         return {"commit": commit}
 
@@ -162,6 +163,14 @@ def create_app(settings=None):
     @app.get("/status/live")
     def live_activity():
         return render_template("activity.html", activity=recent(current_settings())), 200, {"X-Sondercall-Fragment": "activity"}
+
+    @app.get("/calls")
+    def calls_page():
+        return render_template("calls.html", calls=recent_calls(current_settings()))
+
+    @app.get("/calls/live")
+    def live_calls():
+        return render_template("call_entries.html", calls=recent_calls(current_settings())), 200, {"X-Sondercall-Fragment": "calls"}
 
     @app.get("/status")
     def status():

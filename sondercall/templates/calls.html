@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% block content %}
+<h1>Anrufliste</h1>
+<section aria-label="Letzte Anrufe">
+  <p>Die letzten 50 Anrufe. Die Liste aktualisiert sich automatisch.</p>
+  <div data-live-url="{{ url_for('live_calls') }}" data-fragment="calls" data-clear-on-session-end>
+    {% include 'call_entries.html' %}
+  </div>
+  <p data-live-feedback role="status" hidden></p>
+</section>
+<script src="{{ url_for('static', filename='live.js') }}" defer></script>
+{% endblock %}

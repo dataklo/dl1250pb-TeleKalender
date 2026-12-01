@@ -1,0 +1,17 @@
+{% set labels = {'allowed': 'Freigegeben', 'blocked': 'Gesperrt', 'unknown': 'Unbekannte Nummer'} %}
+{% if calls %}
+<ol class="activity-log call-log" data-maintenance="{{ 'yes' if maintenance_enabled() else 'no' }}">
+  {% for entry in calls %}
+  <li>
+    <time>{{ entry.at }}</time>
+    <strong>{{ entry.number or 'Keine Rufnummer' }}</strong>
+    {% if entry.call %}<span>{{ entry.call }}</span>{% endif %}
+    {% if entry.access in labels %}
+    <span class="state{% if entry.access == 'allowed' %} active{% endif %}">{{ labels[entry.access] }}</span>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ol>
+{% else %}
+<p data-maintenance="{{ 'yes' if maintenance_enabled() else 'no' }}">Bisher sind keine Anrufe erfasst.</p>
+{% endif %}

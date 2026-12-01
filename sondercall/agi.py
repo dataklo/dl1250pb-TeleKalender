@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .activity import write as log_activity
 from .booking import UTC, book, parse_date, parse_time
+from .call_log import write as log_call
 from .cancellation import CODE_BLOCK, cancel, find_booking
 from .operations import report
 from .settings import Settings
@@ -136,7 +137,7 @@ def contact_help(settings):
     return details or " Bitte prüfe den Kalender oder frage beim Betreiber nach."
 
 
-def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now(UTC), *, release=None):
+def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now(UTC), *, release=None, presentation=None):
     def field(prompt, size, validate, *, skip=False):
         for _ in range(settings.attempts):
             digits = phone.digits(prompt, size)
@@ -159,14 +160,19 @@ def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now
             raise ValueError(message)
         return value
 
+    # Asterisk reports 0 through 3 for presentation-allowed caller IDs.
+    if presentation not in (None, "0", "1", "2", "3"):
+        caller = ""
+    try:
+        number = normalize(caller, settings.country)
+    except ValueError:
+        number = None
+    log_call(settings, number or "")
+
     try:
         with admission(settings, "calls"), ExitStack() as call_locks:
             if release is not None and release != (settings.root / "current/COMMIT").read_text().strip():
                 raise Maintenance
-            try:
-                number = normalize(caller, settings.country)
-            except ValueError:
-                number = None
             call = active(settings.db, number) if number else None
             if not call:
                 phone.say(DENIED)
@@ -322,7 +328,8 @@ def main():
     try:
         commit = Path(__file__).resolve().parents[1] / "COMMIT"
         release = commit.read_text().strip() if commit.is_file() else None
-        conversation(phone, settings, phone.env.get("agi_callerid", ""), release=release)
+        conversation(phone, settings, phone.env.get("agi_callerid", ""), release=release,
+                     presentation=phone.env.get("agi_callingpres"))
     except (Hangup, BrokenPipeError):
         pass
     except Exception:

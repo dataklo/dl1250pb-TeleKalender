@@ -8,6 +8,7 @@
 <a href="{{ url_for('index') }}"{% if request.endpoint == 'index' %} aria-current="page"{% endif %}>Zuordnungen</a>
 <a href="{{ url_for('settings_page') }}"{% if request.endpoint == 'settings_page' %} aria-current="page"{% endif %}>Einstellungen</a>
 <a href="{{ url_for('status') }}"{% if request.endpoint == 'status' %} aria-current="page"{% endif %}>Status</a>
+<a href="{{ url_for('calls_page') }}"{% if request.endpoint == 'calls_page' %} aria-current="page"{% endif %}>Anrufliste</a>
 </nav>
 <form action="{{ url_for('logout') }}" method="post"><input type="hidden" name="csrf" value="{{ csrf() }}"><button class="quiet">Abmelden</button></form>{% endif %}
 </header><main>{% if session.get('auth') %}<p class="notice" role="status" data-maintenance-banner{% if not maintenance_enabled() %} hidden{% endif %}>Wartungsmodus aktiv. <a href="{{ url_for('status') }}">Zum Status</a></p>{% endif %}{% for message in get_flashed_messages() %}<p class="notice" role="status">{{ message }}</p>{% endfor %}
