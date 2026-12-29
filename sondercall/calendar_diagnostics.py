@@ -26,6 +26,7 @@ STAGES = {
     "query": "Kalendertermine lesen",
     "write": "Buchung speichern",
     "verify": "Buchung bestätigen",
+    "notification": "Termin vor E-Mail-Versand prüfen",
 }
 
 

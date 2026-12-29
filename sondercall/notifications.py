@@ -8,6 +8,7 @@ from datetime import datetime
 from email.message import EmailMessage
 
 from .activity import write as log_activity
+from .calendar_diagnostics import REASONS, remember_failure
 from .cancellation import CODE_BLOCK, cancellation_code
 from .operations import MESSAGES, report
 from .storage import Maintenance, admission, db, lock
@@ -172,7 +173,7 @@ def notification_message(settings, row, description, code=None):
 
 
 def delivery_payload(settings, row, clock, store_factory):
-    from .booking import LEGACY_BOOKING_MARKER, UTC, CalDAVStore, events, matches_telephone_event
+    from .booking import LEGACY_BOOKING_MARKER, UTC, CalDAVStore, calendar_reason, events, matches_telephone_event
 
     expires = {"confirmation": row["ends"], "reminder_week": row["starts"] - DAY,
                "reminder": row["starts"], "code_update": row["starts"],
@@ -185,10 +186,19 @@ def delivery_payload(settings, row, clock, store_factory):
         return "pending", notification_message(settings, row, [])
     start = datetime.fromtimestamp(row["starts"], UTC)
     end = datetime.fromtimestamp(row["ends"], UTC)
-    if store_factory is None:
-        payload = CalDAVStore(settings).read(row["uid"], window=(start, end))
-    else:
-        payload = store_factory(settings).read(row["uid"])
+    try:
+        if store_factory is None:
+            payload = CalDAVStore(settings).read(row["uid"], window=(start, end))
+        else:
+            payload = store_factory(settings).read(row["uid"])
+    except Exception as error:
+        reason = calendar_reason(error)
+        remember_failure(settings.state, reason, "notification")
+        if reason not in ("timeout", "network"):
+            raise
+        log_activity(settings, f"Kalenderprüfung für {SUBJECTS[row['kind']]} · {REASONS[reason][0]} · "
+                               f"erneuter Versuch in {RETRY_DELAY // 60} Minuten")
+        return "pending", None
     now = clock()
     if expires <= now:
         return "discarded", None
