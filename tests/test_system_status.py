@@ -125,7 +125,7 @@ class StatusTests(unittest.TestCase):
         csrf = self.csrf(self.client.get("/login"))
         self.client.post("/login", data={"csrf": csrf, "password": "status-test-password"})
         content = self.client.get("/status").get_data(as_text=True)
-        self.assertIn("Letzter technischer Buchungsfehler", content)
+        self.assertIn("Letzter technischer Kalenderfehler", content)
         self.assertIn("Buchung bestätigen", content)
         self.assertIn("Speichern fehlgeschlagen", content)
         remember_failure(self.settings.state, "smtp-secret-fixture", "unknown-stage")

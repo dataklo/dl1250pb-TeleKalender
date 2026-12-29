@@ -7,7 +7,8 @@ from unittest.mock import Mock, patch
 
 from icalendar import Calendar, Event
 
-from sondercall.booking import BOOKING_PROPERTY
+from sondercall.booking import BOOKING_PROPERTY, CalendarError
+from sondercall.calendar_diagnostics import last_failure
 from sondercall.notifications import process
 from sondercall.settings import Settings
 from sondercall.storage import ERROR_MAINTENANCE, db, migrate
@@ -25,11 +26,11 @@ class NotificationTests(unittest.TestCase):
                                  smtp_from="sender@example.test")
         migrate(self.settings.db)
 
-    def pending(self, uid, kind="reminder", recipient=RECIPIENT):
+    def pending(self, uid, kind="reminder", recipient=RECIPIENT, due=START - 60):
         with db(self.settings.db) as connection:
             connection.execute(
                 "INSERT INTO notifications(uid,kind,recipient,starts,ends,title,due) VALUES(?,?,?,?,?,?,?)",
-                (uid, kind, recipient, START, END, "DL1ABC", START - 60),
+                (uid, kind, recipient, START, END, "DL1ABC", due),
             )
 
     def event(self, uid, *, owned=True, recurrence=False):
@@ -97,3 +98,42 @@ class NotificationTests(unittest.TestCase):
                              [("perm", "discarded", START - 60), ("trans", "pending", START + 299)])
             self.assertFalse(connection.execute("SELECT 1 FROM activity WHERE event LIKE '%private fixture reply%'").fetchone())
         self.assertFalse((self.settings.state / ERROR_MAINTENANCE).exists())
+
+    def test_weekly_read_timeout_retries_without_maintenance(self):
+        now = START - 7 * 86400
+        self.pending("weekly", kind="reminder_week", due=now)
+        store = Mock()
+        store.read.side_effect = [TimeoutError(), self.event("weekly")]
+        sender = Mock()
+        for delta in (0, 299):
+            process(self.settings, store_factory=lambda _: store, sender=sender, timestamp=now + delta)
+            sender.assert_not_called()
+            self.assertFalse((self.settings.state / ERROR_MAINTENANCE).exists())
+        process(self.settings, store_factory=lambda _: store, sender=sender, timestamp=now + 300)
+        sender.assert_called_once()
+
+    def test_network_failure_is_logged_and_expired_reminder_is_not_sent(self):
+        self.pending("network")
+        store = Mock()
+        store.read.side_effect = ConnectionError("private fixture reply")
+        sender = Mock()
+        process(self.settings, store_factory=lambda _: store, sender=sender, timestamp=START - 60)
+        self.assertFalse((self.settings.state / ERROR_MAINTENANCE).exists())
+        failure = last_failure(self.settings.state)
+        self.assertEqual(failure["stage"], "Termin vor E-Mail-Versand prüfen")
+        self.assertEqual(failure["headline"], "Verbindung fehlgeschlagen")
+        process(self.settings, store_factory=lambda _: store, sender=sender, timestamp=START + 240)
+        sender.assert_not_called()
+        store.read.assert_called_once_with("network")
+        with db(self.settings.db) as connection:
+            self.assertEqual(connection.execute("SELECT state FROM notifications").fetchone()[0], "discarded")
+            self.assertFalse(connection.execute("SELECT 1 FROM activity WHERE event LIKE '%private fixture reply%'").fetchone())
+
+    def test_denied_calendar_read_still_blocks(self):
+        self.pending("denied")
+        store = Mock()
+        store.read.side_effect = CalendarError("permissions")
+        sender = Mock()
+        process(self.settings, store_factory=lambda _: store, sender=sender, timestamp=START - 1)
+        sender.assert_not_called()
+        self.assertTrue((self.settings.state / ERROR_MAINTENANCE).exists())

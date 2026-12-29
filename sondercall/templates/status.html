@@ -48,7 +48,7 @@
       {% endif %}
       {% if checked %}<p><small>Zuletzt in dieser Sitzung geprüft: {{ checked.at }}</small></p>{% endif %}
       {% if calendar_failure %}
-      <p><strong>Letzter technischer Buchungsfehler</strong><br>
+      <p><strong>Letzter technischer Kalenderfehler</strong><br>
         {{ calendar_failure.headline }}
         <small>{{ calendar_failure.at }} · {{ calendar_failure.stage }}. {{ calendar_failure.detail }}</small>
       </p>
