@@ -7,7 +7,7 @@ import unittest
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from icalendar import Calendar, Event
 from lxml import etree
@@ -123,6 +123,29 @@ class CoreTests(unittest.TestCase):
     def reserve(self, start=START, end=END, **details):
         return book(self.settings, NUMBERS[0], "DL1ABC", start, end,
                     lambda _: self.store, now=lambda: NOW, **details)
+
+    def test_quick_booking_help_and_correct_time(self):
+        for key, offset in (("1", 0), ("2", 1)):
+            phone = Phone(["*", key, "1400", "1600", "80", "1", "#", "4", "1430", "1"])
+            reserve = Mock(return_value="success")
+            conversation(phone, self.settings, NUMBERS[0], reserve=reserve, now=lambda: NOW)
+            day = NOW + timedelta(days=offset)
+            reserve.assert_called_once_with(self.settings, NUMBERS[0], "DL1ABC",
+                                            day + timedelta(hours=13, minutes=30),
+                                            day + timedelta(hours=15), details=("80m, ssb",))
+            self.assertTrue(any(line.startswith("Hilfe.") for line in phone.spoken))
+
+    def test_alternative_requires_fresh_confirmation(self):
+        self.assertEqual(self.reserve(), "success")
+        with patch("sondercall.booking.CalDAVStore", return_value=self.store):
+            for decision in ("0", "1"):
+                phone = Phone(["9", "041228", "1500", "041228", "1700", "#", "#", "1", decision])
+                reserve = Mock(side_effect=["collision", "success"])
+                conversation(phone, self.settings, NUMBERS[0], reserve=reserve, now=lambda: NOW)
+                self.assertEqual(reserve.call_count, 1 + int(decision))
+                self.assertTrue(any("stattdessen" in line for line in phone.spoken))
+                if decision == "1":
+                    self.assertEqual(reserve.call_args.args[-2:], (END, END + timedelta(hours=2)))
 
     def test_numbers(self):
         number = "+4930123456"

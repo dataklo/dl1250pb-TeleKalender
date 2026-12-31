@@ -1,4 +1,9 @@
 import re
+import subprocess
+from pathlib import Path
+from html import escape
+from email.policy import SMTP
+from email.parser import BytesParser
 import secrets
 import smtplib
 import ssl
@@ -95,7 +100,36 @@ def smtp_session(settings, *, timeout=15):
             client.close()
 
 
+def sign_message(message, folder=Path("/etc/sondercall/smime")):
+    try:
+        folder.stat()
+    except FileNotFoundError:
+        return message
+    cert = str(folder / "sender.pem")
+    key = str(folder / "sender.key")
+
+    def openssl(*args, data=b""):
+        return subprocess.run(["openssl", *args], input=data, capture_output=True,
+                              check=True, timeout=10).stdout
+
+    addresses = openssl("x509", "-in", cert, "-noout", "-email", "-checkend", "0").decode().splitlines()
+    if str(message["From"]).lower() not in [a.lower() for a in addresses]:
+        raise ValueError("S/MIME-Zertifikat passt nicht zum Absender.")
+    headers = {}
+    for name in list(message.keys()):
+        if not name.lower().startswith("content-") and name.lower() != "mime-version":
+            headers[name] = message[name]
+            del message[name]
+    signed = openssl("smime", "-sign", "-signer", cert, "-inkey", key, "-md", "sha256",
+                     data=message.as_bytes(policy=SMTP))
+    result = BytesParser(policy=SMTP).parsebytes(signed)
+    for name, value in headers.items():
+        result[name] = value
+    return result
+
+
 def send(settings, recipient, message):
+    message = sign_message(message)
     with smtp_session(settings) as client:
         client.send_message(message, from_addr=settings.smtp_from, to_addrs=[recipient])
 
@@ -161,14 +195,33 @@ def notification_message(settings, row, description, code=None):
         body.extend(("", f"Nutze {settings.special} erst nach Eingang der Bestätigung und nur innerhalb des "
                          "in den Kalendern eingetragenen Zeitraums."))
         if code:
-            body.extend(("", "Für eine telefonische Absage rufe von der Buchungsnummer an und drücke 8.",
+            body.extend(("", "Für eine telefonische Absage rufe von der bei der Buchung verwendeten Telefonnummer an und drücke 8.",
                          f"Dein Absagecode lautet {code[:CODE_BLOCK]} {code[CODE_BLOCK:]}.",
                          "Gib am Telefon zuerst die ersten drei und nach der Ansage die letzten drei Ziffern ein."))
         reply_method = "alternativ per E-Mail" if code else "per E-Mail"
         body.extend(("", f"Falls du den Termin doch nicht wahrnehmen möchtest, sag bitte vor Beginn {reply_method} an "
                          f"{CANCELLATION_MAIL} ab, damit der Zeitraum wieder frei wird.", "",
                      "Viel Spaß bei der Aktivierung und 73", f"Das {settings.special}-Team"))
-    message.set_content("\n".join(body))
+    reference = row["uid"].split(":")[0].upper()
+    with db(settings.db) as con:
+        custom = con.execute("SELECT body FROM mail_text WHERE kind=?", (row["kind"],)).fetchone()
+    body.insert(4, "Buchungsnummer: " + reference)
+    if custom and custom[0]:
+        values = {"rufzeichen":row["title"], "sondercall":settings.special,
+                  "beginn":start, "ende":end, "buchungsnummer":reference}
+        template = re.sub(r"{(rufzeichen|sondercall|beginn|ende|buchungsnummer)}",
+                          lambda match: values[match[1]], custom[0])
+        if "{buchungsdaten}" in template:
+            opening, closing = template.split("{buchungsdaten}",1)
+            body = [opening.strip(), "", *body[4:-2], "", closing.strip()]
+        else:
+            body[2] = template
+    content = escape("\n".join(body))
+    message.set_content(f"""<!doctype html><html lang="de"><body style="background:#eff4f1;padding:20px">
+<div style="max-width:620px;margin:auto;background:white;font:16px/1.6 Arial;color:#153a30">
+<h2 style="background:#145943;color:white;padding:22px">{escape(subject)}</h2>
+<div style="padding:0 22px 24px;white-space:pre-wrap;overflow-wrap:anywhere">{content}</div>
+</div></body></html>""", subtype="html", cte="quoted-printable")
     return message
 
 

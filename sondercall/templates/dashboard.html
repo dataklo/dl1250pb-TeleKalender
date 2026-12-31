@@ -1,0 +1,23 @@
+{% extends 'base.html' %}{% block content %}
+<h1>Telefonkalender</h1>
+<p>{{ users }} Rufzeichen mit aktiven Nummern · SIP {{ sip[0] }} · <a href="{{ url_for('status') }}">System prüfen</a> · <a href="{{ url_for('setup') }}">Einrichtung</a> · <a href="{{ url_for('diagnostics') }}">Diagnose-ZIP</a></p>
+{% if health %}<section>{{ health.at }} · {{ health.status }} · {{ health.resources }}<br>{{ health.backups }}</section>{% endif %}
+<div class="layout"><section><h2>Laufende und nächste Reservierungen</h2>
+<p>Telefonbuchungen seit Einführung der Statistik. Bei externen Änderungen ist Nextcloud maßgeblich.</p>
+<form class="toolbar"><label>Rufzeichen oder Buchungsnummer<input name="q" value="{{ q }}"></label><button>Suchen</button></form>
+{% for r in upcoming %}<details><summary><strong>{{ r.call }}</strong> · {{ local(r.starts).strftime('%d.%m.%Y %H:%M') }} – {{ local(r.ends).strftime('%d.%m. %H:%M') }}</summary>
+<p>{{ r.details }}<br>{{ r.uid|upper }}</p>
+{% if r.nonce %}<form method="post" action="{{ url_for('appointment') }}"><input type="hidden" name="csrf" value="{{ csrf() }}"><input name="uid" type="hidden" value="{{ r.uid }}"><input name="nonce" type="hidden" value="{{ r.nonce }}">
+<label>Beginn<input type="datetime-local" required name="start" value="{{ local(r.starts).strftime('%Y-%m-%dT%H:%M') }}"></label>
+<label>Ende<input type="datetime-local" required name="end" value="{{ local(r.ends).strftime('%Y-%m-%dT%H:%M') }}"></label>
+<label>Betreiberpasswort<input type="password" required name="password"></label><button name="action" value="edit">Zeitraum ändern</button>
+<label class="check"><input type="checkbox" name="confirmed">Absage bestätigen</label><button class="danger" name="action" value="cancel">Termin absagen</button></form>{% endif %}</details>
+{% else %}<p>Keine passenden Termine.</p>{% endfor %}</section>
+<section><h2>Live · Telefon und Betrieb</h2><div class="feed" data-live-url="{{ url_for('live_activity') }}" data-fragment="activity">{% include 'activity.html' %}</div></section></div>
+<h2 class="heading">Auswertung nach Beginn in Ortszeit</h2>
+<form class="toolbar"><label>Jahr<input name="year" type="number" min="2000" max="2100" value="{{ year }}"></label><label>Monat<select name="month">{% for i in range(13) %}<option value="{{ i }}" {% if i==month %}selected{% endif %}>{{ i or 'Gesamtjahr' }}</option>{% endfor %}</select></label><button>Auswerten</button>
+{% for f in ['pdf','csv','xlsx'] %}<button class="quiet" name="format" value="{{ f }}">{{ f|upper }}</button>{% endfor %}</form>
+<div class="cards">{% for label,value in metrics.items() %}<section><strong>{{ value }}</strong><br>{{ label }}</section>{% endfor %}</div>
+<p>Wochentag und Uhrzeit zeigen die belegten Stunden im gewählten Zeitraum. Alle anderen Terminwerte richten sich nach dem Beginn. Tatsächlicher Funkbetrieb wird nicht erfasst. Anrufe zählen ab Beginn der Buchungseingabe.</p>
+<div class="charts">{% for label,series in charts.items() %}<section><h2>{{ label }}</h2>{% for key,value in series.items() %}<div class="bar">{{ key }} <meter min="0" max="{{ (series.values()|max) or 1 }}" value="{{ value }}"></meter> {{ value }}</div>{% else %}Keine Angaben{% endfor %}</section>{% endfor %}</div>
+<script src="{{ url_for('static',filename='live.js') }}" defer></script>{% endblock %}

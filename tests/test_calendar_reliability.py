@@ -104,6 +104,13 @@ class _DAVHandler(BaseHTTPRequestHandler):
         if self.server.reject_put:
             self._send(self.server.reject_put, location="/unrelated/event.ics")
             return
+        if self.headers.get("If-Match") and self.path in self.server.entries:
+            if self.headers["If-Match"] != etag(self.server.entries[self.path]):
+                self._send(412)
+                return
+            self.server.entries[self.path] = body
+            self._send(204)
+            return
         if not self.path.startswith(CANONICAL) or self.headers.get("If-None-Match") != "*":
             self._send(409)
             return
@@ -374,6 +381,24 @@ class CalDAVReliabilityTests(unittest.TestCase):
         self.assertEqual(cancel(self.settings, NUMBER, CS, row, now=lambda: next(times)), "unavailable")
         self.assertFalse(any(method == "DELETE" for method, _, _ in self.server.requests))
         self.assertEqual(len(self.server.entries), 1)
+
+    def test_admin_reschedule_keeps_uid_and_releases_old_slot(self):
+        from sondercall.revision import revise
+        self.settings.zone = "UTC"
+        with db(self.settings.db) as con:
+            con.execute("UPDATE numbers SET email='a@example.test'")
+        self.assertEqual(book(self.settings, NUMBER, CS, self.start, self.end), "success")
+        with db(self.settings.db) as con:
+            row = con.execute("SELECT * FROM telephone_bookings").fetchone()
+        new = self.end + timedelta(hours=1)
+        self.assertTrue(revise(self.settings, row, self.end.strftime("%Y-%m-%dT%H:%M"),
+                               new.strftime("%Y-%m-%dT%H:%M")))
+        with db(self.settings.db) as con:
+            updated = con.execute("SELECT * FROM telephone_bookings").fetchone()
+        self.assertEqual(updated["uid"], row["uid"])
+        self.assertNotEqual(updated["nonce"], row["nonce"])
+        self.assertEqual(book(self.settings, NUMBER, CS, self.start, self.end), "success")
+        self.assertEqual(len(self.server.entries), 2)
 
     def test_upgrade_sends_one_code_for_an_identifiable_legacy_booking(self):
         folder = self.settings.state / "schema-five"

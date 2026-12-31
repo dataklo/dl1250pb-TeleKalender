@@ -119,3 +119,25 @@ def active(path, number):
             "SELECT call FROM numbers WHERE number=? AND active=1", (number,)
         ).fetchone()
     return row["call"] if row else None
+
+
+def permitted(path, call, action, when, duration=0):
+    with db(path) as con:
+        if con.execute("PRAGMA user_version").fetchone()[0] < 9:
+            return True
+        policy = con.execute("""SELECT * FROM profiles JOIN groups_policy ON group_name=name
+                                WHERE call=?""", (call,)).fetchone()
+        if not policy:
+            return True
+        if (not policy["enabled"] or not policy["allow_" + action]
+                or policy["valid_from"] is not None and when < policy["valid_from"]
+                or policy["valid_until"] is not None and when >= policy["valid_until"]):
+            return False
+        if action == "booking":
+            if policy["max_minutes"] and duration > policy["max_minutes"] * 60:
+                return False
+            if policy["max_open"]:
+                count = con.execute("SELECT count(*) FROM reservations WHERE call=? AND ends>? AND cancelled=0",
+                                    (call, when)).fetchone()[0]
+                return count < policy["max_open"]
+        return True

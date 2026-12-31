@@ -149,7 +149,7 @@ class Worker:
         run(["git", "init", "-q", str(folder)])
         ref = "refs/heads/" + self.s.branch
         run(["git", "-c", "core.hooksPath=/dev/null", "-c", "fetch.fsckObjects=true",
-             "fetch", "--no-tags", "--depth=1", "--", self.s.repository, ref], cwd=folder,
+             "fetch", "--no-tags", "--depth=50", "--", self.s.repository, ref], cwd=folder,
             failure="GitHub-Quelle oder Branch konnte nicht gelesen werden.")
         commit = run(["git", "rev-parse", "--verify", "FETCH_HEAD^{commit}"], cwd=folder).decode().strip()
         if not SHA.fullmatch(commit):
@@ -309,7 +309,15 @@ class Worker:
                     if commit == previous.name:
                         self.status(job_id, "Bereits aktuell", done=True)
                     elif job["action"] == "check":
-                        self.status(job_id, "Update verfügbar", done=True)
+                        version = run(["git","show",commit+":VERSION"],cwd=repo).decode().strip()[:40]
+                        notes = run(["git","log","--format=%H %s","-50",commit],cwd=repo).decode(errors="replace")
+                        changes = []
+                        for line in notes.splitlines():
+                            if line.startswith(previous.name):
+                                break
+                            changes.append(line[41:201])
+                        self.status(job_id, "Update verfügbar", done=True,
+                                    detail=f"Version {version} · " + " · ".join(changes[:10]))
                     else:
                         release = self.prepare(repo, commit, previous)
                         successful = self.activate(job_id, release, previous)

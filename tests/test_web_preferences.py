@@ -163,10 +163,13 @@ class WebPreferencesTests(unittest.TestCase):
         self.assertEqual(self.client.post("/settings/export", data={"export_password": self.password}).status_code, 403)
         wrong = self.client.post("/settings/export", data={"csrf": csrf, "export_password": "wrong"})
         self.assertEqual(wrong.status_code, 303)
-        response = self.client.post("/settings/export", data={"csrf": csrf, "export_password": self.password})
+        from sondercall.vault import protect
+        form = {"csrf": csrf, "export_password": self.password}
+        self.assertEqual(self.client.post("/settings/export",data=form).status_code,303)
+        response = self.client.post("/settings/export", data={**form,"archive_key":"test-archive-key"})
         self.assertTrue(response.headers["Content-Disposition"].startswith("attachment;"))
         self.assertEqual(response.headers["Cache-Control"], "no-store")
-        with ZipFile(io.BytesIO(response.data)) as archive:
+        with ZipFile(io.BytesIO(protect(response.data,"test-archive-key",decrypt=True))) as archive:
             base = tomllib.loads(archive.read("config.toml").decode())
             self.assertEqual(base["password"], "existing-calendar-secret")
             effective = json.loads(archive.read("einstellungen.json"))

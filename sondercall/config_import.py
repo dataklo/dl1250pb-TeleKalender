@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 
 from .config_export import export_config
-from .notifications import email_address
+from .notifications import email_address, SUBJECTS
 from .operator_settings import CONNECTION_FIELDS, OPERATION_FIELDS, PASSWORD_FIELDS, parse_preferences
 from .settings import callsign
 from .sip_configuration import REQUEST, REVISION, _write_json, read_request, validate as validate_sip
@@ -22,7 +22,7 @@ from .storage import ERROR_MAINTENANCE, MANUAL_MAINTENANCE, UPDATE_MAINTENANCE, 
 MAX_IMPORT_BYTES = 1024 * 1024 - 32 * 1024
 MAX_EXPANDED_BYTES = 5 * 1024 * 1024
 REQUIRED = {"export.json", "einstellungen.json", "rufnummern.json"}
-ALLOWED = REQUIRED | {"config.toml", "configuration.sqlite3", "sip-request.json", "system-config.tar.gz"}
+ALLOWED = REQUIRED | {"verwaltung.json", "config.toml", "configuration.sqlite3", "sip-request.json", "system-config.tar.gz"}
 NUMBER_FIELDS = {"number", "call", "active", "note", "modified", "email"}
 INTEGER_SETTINGS = {"smtp_port", "seconds", "attempts", "drain_seconds"}
 PENDING_SIP = "pending_config_import_sip"
@@ -87,6 +87,36 @@ def import_numbers(value, country):
     return result
 
 
+def validated_admin(data):
+    if not isinstance(data, dict) or set(data) != {"groups_policy","profiles","mail_text","retention"}:
+        raise ValueError
+    for name in ("groups_policy","profiles","mail_text"):
+        if not isinstance(data[name],list) or not all(isinstance(row,list) for row in data[name]):
+            raise ValueError
+    groups = set()
+    for name, book, cancel in data["groups_policy"]:
+        if (not isinstance(name,str) or not 1 <= len(name) <= 48 or name in groups
+                or book not in (0,1) or cancel not in (0,1)):
+            raise ValueError
+        groups.add(name)
+    if ["Standard",1,1] not in data["groups_policy"]:
+        raise ValueError
+    for call, group, start, end, minutes, count, enabled in data["profiles"]:
+        if (not isinstance(call,str) or callsign(call) != call or group not in groups
+                or enabled not in (0,1) or type(minutes)!=int or not 0 <= minutes <= 525600
+                or type(count)!=int or not 0 <= count <= 10000):
+            raise ValueError
+        for stamp in (start,end):
+            if stamp is not None and (type(stamp)!=int or not -62135424000 <= stamp <= 253402214400):
+                raise ValueError
+    for kind, body in data["mail_text"]:
+        if kind not in SUBJECTS or not isinstance(body,str) or len(body)>3000:
+            raise ValueError
+    if type(data["retention"])!=int or not 1 <= data["retention"] <= 365:
+        raise ValueError
+    return data
+
+
 def read_archive(stream):
     try:
         data = stream.read(MAX_IMPORT_BYTES + 1)
@@ -114,7 +144,8 @@ def read_archive(stream):
                         or not isinstance(request["revision"], str) or not REVISION.fullmatch(request["revision"])):
                     raise ConfigImportError("Die SIP-Konfiguration in der Sicherung ist ungültig.")
                 sip = validate_sip(request["config"])
-            return preferences, numbers, sip
+            admin = validated_admin(archive_json(archive,"verwaltung.json")) if "verwaltung.json" in names else None
+            return preferences, numbers, sip, admin
     except ConfigImportError:
         raise
     except (BadZipFile, OSError, ValueError, TypeError, RecursionError, RuntimeError, zlib.error):
@@ -178,7 +209,7 @@ def publish_pending_sip(settings):
         connection.execute("DELETE FROM operator_settings WHERE name=?", (PENDING_SIP,))
 
 
-def apply_configuration(settings, preferences, numbers, sip):
+def apply_configuration(settings, preferences, numbers, sip, admin):
     publish_pending_sip(settings)
     request_path = settings.state / REQUEST
     previous_sip = read_request(settings.state) if sip is not None else None
@@ -192,6 +223,11 @@ def apply_configuration(settings, preferences, numbers, sip):
             "INSERT INTO operator_settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
             [(key, json.dumps(value, ensure_ascii=False)) for key, value in preferences.items()],
         )
+        if admin:
+            for table,marks in (("groups_policy","?,?,?"),("profiles","?,?,?,?,?,?,?"),("mail_text","?,?")):
+                connection.execute(f"DELETE FROM {table}")
+                connection.executemany(f"INSERT INTO {table} VALUES({marks})",admin[table])
+            connection.execute("UPDATE security SET retention=?", (admin["retention"],))
         connection.execute("DELETE FROM numbers")
         connection.executemany("INSERT INTO numbers(number,call,active,note,modified,email) VALUES(?,?,?,?,?,?)", numbers)
         if pending:
@@ -208,7 +244,7 @@ def apply_configuration(settings, preferences, numbers, sip):
 
 
 def import_config(settings, stream):
-    preferences, numbers, sip = read_archive(stream)
+    preferences, numbers, sip, admin = read_archive(stream)
     try:
         with ExitStack() as stack:
             for name in ("gate", "calls", "admin"):
@@ -219,6 +255,6 @@ def import_config(settings, stream):
             markers = (MANUAL_MAINTENANCE, UPDATE_MAINTENANCE, ERROR_MAINTENANCE, "maintenance", "recovery.json")
             if any(os.path.lexists(settings.state / marker) for marker in markers):
                 raise Maintenance
-            return apply_configuration(settings, preferences, numbers, sip)
+            return apply_configuration(settings, preferences, numbers, sip, admin)
     except (OSError, sqlite3.Error) as error:
         raise ConfigImportError("Die Konfiguration konnte nicht importiert werden. Prüfe die lokale Sicherung und den Status.") from error

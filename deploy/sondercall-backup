@@ -1,0 +1,47 @@
+#!/bin/bash
+set -euo pipefail
+umask 0077
+mountpoint -q /mnt/sondercall-backup || { echo "Externer Datenträger fehlt."; exit 1; }
+export RESTIC_REPOSITORY=/mnt/sondercall-backup/telefonkalender
+export RESTIC_PASSWORD_FILE=/root/.sondercall-backup-key
+export RESTIC_CACHE_DIR=/var/cache/sondercall-backup
+case ${1:-backup} in
+init)
+    [[ ! -e $RESTIC_PASSWORD_FILE ]] || { echo "Vorhandenen Schlüssel erhalten. Repository manuell prüfen."; exit 1; }
+    openssl rand -hex 32 > "$RESTIC_PASSWORD_FILE"
+    restic init
+    echo "Schlüssel separat und sicher aufbewahren: $RESTIC_PASSWORD_FILE"
+    ;;
+list) restic snapshots ;;
+restore)
+    restic snapshots
+    read -rp "Snapshot-ID zur geprüften Wiederherstellung in neuem Verzeichnis: " snapshot
+    [[ $snapshot =~ ^[a-f0-9]{8,64}$ ]] || exit 1
+    target=$(mktemp -d /var/backups/sondercall-restore.XXXXXXXX)
+    restic restore "$snapshot" --verify --target "$target"
+    echo "Geprüfte Kopie unter $target. Vor Übernahme Dienste anhalten und Nextcloud abgleichen."
+    ;;
+backup)
+    stage=$(mktemp -d)
+    trap 'rm -rf -- "$stage"' EXIT
+    cd "$stage"
+    python3 -I - <<'PY'
+import sqlite3
+src = sqlite3.connect("file:/var/lib/sondercall/state.sqlite3?mode=ro", uri=True)
+src.backup(sqlite3.connect("state.sqlite3"))
+PY
+    cp /opt/sondercall/current/COMMIT COMMIT
+    restic backup state.sqlite3 COMMIT /etc/sondercall /etc/asterisk /etc/nginx /var/lib/sondercall-audio/recorded
+    restic check
+    restic dump latest /state.sqlite3 > restored.db
+    cmp state.sqlite3 restored.db
+    python3 -I - <<'PY'
+import sqlite3
+if sqlite3.connect('restored.db').execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
+    raise SystemExit("SQLite-Prüfung fehlgeschlagen")
+PY
+    restic snapshots --json | python3 -I -c 'import json,sys; print("Geprüfte Sicherung und letzte Snapshots:", ", ".join(r["time"][:10]+" "+r["short_id"] for r in json.load(sys.stdin)[-7:]))' > summary
+    install -m 0644 summary /var/backups/sondercall-status
+    ;;
+*) exit 1 ;;
+esac

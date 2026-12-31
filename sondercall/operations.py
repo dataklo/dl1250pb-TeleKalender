@@ -9,6 +9,7 @@ from .storage import ERROR_MAINTENANCE, UPDATE_MAINTENANCE, lock
 
 LOG = logging.getLogger(__name__)
 MESSAGES = {
+    "monitor": ("Systemwarnung", "Bitte die Systemmeldungen in der Übersicht prüfen. Bei Verbindungsproblemen die Tests unter Status ausführen."),
     "update_start": ("Update gestartet", "Der Telefonkalender ist während des Updates im Wartungsmodus."),
     "update_success": ("Update abgeschlossen", "Das Update wurde installiert und der Dienst geprüft."),
     "update_deferred": ("Manuelles Update erforderlich", "Dieser Stand benötigt die Installation als root im Container. Der bisherige Stand bleibt aktiv."),

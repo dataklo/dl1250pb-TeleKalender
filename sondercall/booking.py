@@ -15,7 +15,7 @@ from niquests import exceptions as http_error
 
 from .calendar_diagnostics import REASONS, remember_failure
 from .notifications import enqueue
-from .storage import ERROR_MAINTENANCE, Maintenance, active, lock
+from .storage import ERROR_MAINTENANCE, Maintenance, active, lock, db, permitted
 
 UTC = timezone.utc
 log = logging.getLogger(__name__)
@@ -181,7 +181,7 @@ def events(payload):
     return calendar, components
 
 
-def overlaps(payload, start, end, zone):
+def busy_intervals(payload, start, end, zone):
     calendar, components = events(payload)
     for event in components:
         event.pop(EXPANSION_DURATION, None)
@@ -205,8 +205,44 @@ def overlaps(payload, start, end, zone):
         if event.get("STATUS") != "CANCELLED":
             low, high = bounds(event, zone, expanded=True)
             if low < high and low < end and start < high:
-                return True
-    return False
+                yield low, high
+
+
+def overlaps(payload, start, end, zone):
+    return any(busy_intervals(payload, start, end, zone))
+
+
+def alternative(settings, start, end, now, store_factory=None):
+    """Find a same-duration gap within the following day. Only book commits it."""
+    minute = timedelta(minutes=1)
+    duration = end - start
+    limit = start + timedelta(days=1)
+    candidate = max(start + minute, now)
+    if candidate.second or candidate.microsecond:
+        candidate = candidate.replace(second=0, microsecond=0) + minute
+    if candidate > limit:
+        return None
+    store = (store_factory or CalDAVStore)(settings)
+    until = limit + duration
+    busy = sorted(interval for payload in store.query(candidate, until)
+                  for interval in busy_intervals(payload, candidate, until, settings.tz))
+    index = 0
+    while candidate <= limit:
+        while index < len(busy) and busy[index][1] <= candidate:
+            index += 1
+        if index < len(busy) and busy[index][0] < candidate + duration:
+            candidate = busy[index][1]
+            if candidate.second or candidate.microsecond:
+                candidate = candidate.replace(second=0, microsecond=0) + minute
+            continue
+        try:
+            for point in (candidate, candidate + duration):
+                localize(point.astimezone(settings.tz).replace(tzinfo=None), settings.tz)
+        except ValueError:
+            candidate += minute
+            continue
+        return candidate, candidate + duration
+    return None
 
 
 class _CalendarClient(caldav.DAVClient):
@@ -419,6 +455,12 @@ def book(settings, number, call, start, end, store_factory=CalDAVStore, now=None
                 return "denied"
             if end <= start:
                 return "invalid"
+            # A rescheduled event keeps its UID. Reuse its original slot safely.
+            with db(settings.db) as con:
+                if con.execute("PRAGMA user_version").fetchone()[0] >= 9:
+                    while con.execute("SELECT 1 FROM reservations WHERE uid=? AND cancelled=0 AND (starts<>? OR ends<>?)",
+                                      (uid, int(start.timestamp()), int(end.timestamp()))).fetchone():
+                        uid = str(uuid.uuid5(uuid.NAMESPACE_URL, "sondercall:released:"+uid))
             store = store_factory(settings)
             stage = "read"
             if identical(store.read(uid)):
@@ -453,8 +495,11 @@ def book(settings, number, call, start, end, store_factory=CalDAVStore, now=None
             calendar.add_component(item)
             if active(settings.db, number) != call:
                 return "denied"
-            if start < now():
+            checked = now()
+            if start < checked:
                 return "invalid"
+            if not permitted(settings.db, call, "booking", checked.timestamp(), (end-start).total_seconds()):
+                return "denied"
             require_no_fault(settings)
             enqueue(settings, uid, number, title, int(start.timestamp()), int(end.timestamp()), int(now().timestamp()))
             if start < now():
@@ -469,6 +514,11 @@ def book(settings, number, call, start, end, store_factory=CalDAVStore, now=None
                 write_failure = calendar_reason(error)
             stage = "verify"
             if identical(store.read(uid)):
+                with db(settings.db) as con:
+                    if con.execute("PRAGMA user_version").fetchone()[0] < 9:
+                        return "success"
+                    con.execute("INSERT OR REPLACE INTO reservations(uid,call,starts,ends,details) VALUES(?,?,?,?,?)",
+                                (uid, call, int(start.timestamp()), int(end.timestamp()), format_details(details)))
                 return "success"
             if write_failure is not None:
                 stage = "write"

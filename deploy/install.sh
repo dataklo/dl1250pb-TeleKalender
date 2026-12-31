@@ -25,8 +25,9 @@ exec {installer_lock}>>/run/sondercall-installer.lock
 flock -n "$installer_lock" || fail 'Es läuft bereits eine Installation.'
 
 install_system_packages() {
+    echo "[1/5] Systempakete und Asterisk vorbereiten"
     apt-get update
-    apt-get install -y git python3 python3-venv sudo ca-certificates curl openssl espeak-ng sox openssh-client nginx bzip2 libgomp1
+    apt-get install -y git python3 python3-venv sudo ca-certificates curl openssl espeak-ng sox openssh-client nginx bzip2 libgomp1 restic
     "$src/deploy/install-asterisk.sh"
 }
 if [[ ! -L /opt/sondercall/current ]]; then
@@ -80,7 +81,7 @@ bootstrap_root=/usr/local/lib/sondercall/bootstrap-releases
 next_bootstrap=$bootstrap_root/$commit
 maintenance=$state/maintenance
 mail_timer=sondercall-mail.timer
-sip_timers=(sondercall-sip-status.timer sondercall-sip-apply.timer)
+sip_timers=(sondercall-backup.timer sondercall-sip-status.timer sondercall-sip-apply.timer)
 units=(sondercall-web.service sondercall-update.service "$mail_timer" "${sip_timers[@]}")
 
 # The lock holder runs unprivileged and refuses symlinks in the shared state.
@@ -133,6 +134,7 @@ if [[ -n $previous ]]; then
 fi
 
 [[ ! -L $release ]] || fail 'Das vorgesehene Release-Verzeichnis ist ein Symlink.'
+echo "[2/5] Release und Python-Pakete prüfen"
 if [[ ! -f $release/COMMIT ]]; then
     "${as_update[@]}" install -d -m 2750 "$release"
     git archive "$commit" | runuser -u sondercall-update -- tar -xf - -C "$release"
@@ -166,7 +168,9 @@ if [[ ! -f $next_bootstrap/COMMIT ]]; then
     printf '%s\n' "$commit" > "$next_bootstrap/COMMIT"
 fi
 
+echo "[3/5] Dienste und Sicherungen vorbereiten"
 managed_files=(
+    /usr/local/lib/sondercall/backup
     /var/lib/asterisk/agi-bin/sondercall-agi
     /usr/local/lib/sondercall/web
     /usr/local/lib/sondercall/mail
@@ -179,6 +183,7 @@ for unit_file in deploy/*.service deploy/*.timer; do
 done
 
 install_system_files() {
+    install -o root -g root -m 0700 deploy/sondercall-backup /usr/local/lib/sondercall/backup
     install -o root -g asterisk -m 0750 deploy/sondercall-agi /var/lib/asterisk/agi-bin/sondercall-agi
     install -o root -m 0755 deploy/sondercall-web /usr/local/lib/sondercall/web
     install -o root -m 0755 deploy/sondercall-mail /usr/local/lib/sondercall/mail
@@ -218,6 +223,7 @@ migrate_database() {
         cd "$release"
         runuser -u sondercall-update -- sh -c 'umask 0007; exec .venv/bin/python -m sondercall.manage migrate'
     )
+    echo "[4/5] Datenbank und Dienste prüfen"
     check_database_access
 }
 
@@ -372,6 +378,7 @@ else
         activate_bootstrap
         replace_link "releases/$commit" "$current"
     fi
+    echo "[4/5] Datenbank und Dienste prüfen"
     check_database_access
     systemctl enable --now "${units[@]}"
     "$src/deploy/install-http-proxy.sh"
@@ -384,6 +391,7 @@ fi
 finish_operation update_success
 trap - EXIT INT TERM
 
+echo "[5/5] Telefonstimme einrichten"
 if ! "$src/deploy/install-voice.sh"; then
     printf '%s\n' 'Der Telefonkalender ist installiert. Die Piper-Stimme konnte nicht eingerichtet werden. Das Telefonmenü verwendet bei Bedarf eSpeak.' >&2
 fi

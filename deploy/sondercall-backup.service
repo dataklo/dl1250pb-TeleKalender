@@ -1,0 +1,9 @@
+[Unit]
+Description=Verschlüsselte externe Sicherung mit Wiederherstellungsprüfung
+ConditionPathExists=/root/.sondercall-backup-key
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/sondercall/backup
+PrivateTmp=yes
+NoNewPrivileges=yes

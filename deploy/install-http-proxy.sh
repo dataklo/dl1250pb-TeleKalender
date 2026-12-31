@@ -31,6 +31,19 @@ if [[ -e $site || -L $site ]]; then
     fi
     printf 'Vorhandene Nginx-Konfiguration bleibt erhalten: %s\n' "$site"
 else
+    install -d -m 0700 /etc/nginx/ssl
+    cert=/etc/nginx/ssl/sondercall-fullchain.pem
+    key=/etc/nginx/ssl/sondercall.key
+    if [[ ! -e $cert && ! -e $key ]]; then
+        san=DNS:localhost,IP:127.0.0.1
+        for ip in $(hostname -I); do
+            [[ $ip == *:* ]] || san+=",IP:$ip"
+        done
+        openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj /CN=Telefonkalender \
+            -addext "subjectAltName=$san" -keyout "$key" -out "$cert"
+        chmod 0600 "$key"
+    fi
+    openssl x509 -in "$cert" -noout -fingerprint -sha256
     install -o root -g root -m 0644 "$source_dir/nginx-http.conf" "$site"
     new_site=true
 fi

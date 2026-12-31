@@ -1,4 +1,5 @@
 <div data-maintenance="{{ 'yes' if maintenance_enabled() else 'no' }}">
+{% if active_count is defined and active_count is not none %}<strong>Laufende Gespräche · {{ active_count }}</strong>{% endif %}
 {% if activity %}
 <ol class="activity-log">
   {% for at, event in activity %}<li><time>{{ at }}</time><span>{{ event }}</span></li>{% endfor %}

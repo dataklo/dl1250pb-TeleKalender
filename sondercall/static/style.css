@@ -109,3 +109,23 @@ header nav a[aria-current="page"] {
 .activity-log time{font-size:.9rem;color:#41554a;min-width:12rem}
 .call-log li{align-items:baseline}
 .call-log strong{overflow-wrap:anywhere;min-width:min(10rem,100%)}
+header,header nav{flex-wrap:wrap}
+.cards,.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:1rem;margin:1.2rem 0}
+.charts{grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+.cards strong{font-size:2rem;color:var(--green);font-variant-numeric:tabular-nums}
+.heading{margin:2rem 0 1rem;font-size:1.55rem}
+.bar{display:grid;grid-template-columns:4rem 1fr 2rem;align-items:center;gap:.45rem;font-variant-numeric:tabular-nums}
+meter{width:100%;height:1.35rem}
+.feed{max-height:21rem;overflow:auto}
+section+section{margin-top:1rem}
+.layout>section,.cards>section,.charts>section{margin-top:0;min-width:0}
+details{padding:.75rem 0;border-top:1px solid var(--line)}
+textarea{width:100%;font:inherit}
+@media(prefers-color-scheme:dark){
+:root{color-scheme:dark;background:#0d1917;color:#e3f2ef;--green:#80dac0;--line:#38554e}
+.settings-card,section,details,pre,.rows li{background:#162724;color:#e3f2ef}
+input,textarea,select{background:#0d1917;color:white}
+button:not(.danger,.quiet){color:#09221a}
+a,summary,small,label,.activity-log time{color:#a6e4d1}
+.notice,.notice a,.state,.state.active{color:#183e31}
+}

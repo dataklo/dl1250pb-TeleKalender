@@ -31,6 +31,9 @@ def export_config(settings, *, system_paths=()):
         connection.execute("BEGIN")
         tables = {table: connection.execute(f"SELECT {columns} FROM {table}").fetchall()
                   for table, columns in CONFIG_TABLES.items()}
+        admin_data = {table: [list(row) for row in connection.execute(f"SELECT * FROM {table}")]
+                      for table in ("groups_policy", "profiles", "mail_text")}
+        admin_data["retention"] = connection.execute("SELECT retention FROM security").fetchone()[0]
         sip = read_request(settings.state)
         result = read_result() if sip else None
 
@@ -42,6 +45,7 @@ def export_config(settings, *, system_paths=()):
     with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
         archive.writestr("config.toml", "".join(f"{key} = {toml_value(value)}\n" for key, value in base.items()))
         write_json(archive, "einstellungen.json", {**base, **preferences})
+        write_json(archive, "verwaltung.json", admin_data)
         write_json(archive, "rufnummern.json", [dict(row) for row in tables["numbers"]])
         if sip:
             write_json(archive, "sip-request.json", sip)

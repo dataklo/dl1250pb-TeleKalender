@@ -172,6 +172,7 @@
       <legend>Konfiguration exportieren</legend>
       <p>Die ZIP-Datei enthält gespeicherte Einstellungen, Zugangsdaten und Rufnummernzuordnungen.</p>
       {% if not saved_secrets.sip %}<p>Manuell eingerichtete Asterisk-Dateien können im Container als root gesichert werden.</p>{% endif %}
+      <label>Sicherungskennwort für verschlüsselten Export<input type="password" name="archive_key" autocomplete="new-password" minlength="12" required></label>
       <label for="export_password">Betreiberpasswort bestätigen
         <input id="export_password" name="export_password" type="password" autocomplete="current-password" required>
       </label>
@@ -183,8 +184,9 @@
     <fieldset>
       <legend>Konfiguration importieren</legend>
       <p>Der Import ersetzt die gespeicherten Web-Einstellungen und Rufnummernzuordnungen. Enthält das ZIP Web-SIP-Einstellungen, werden sie zur Übernahme vorgemerkt. Vor dem Import wird die bisherige Konfiguration gesichert.</p>
+      <label>Sicherungskennwort (nur für .enc)<input type="password" name="archive_key" autocomplete="off"></label>
       <label for="config_archive">Konfigurations-ZIP
-        <input id="config_archive" name="archive" type="file" accept=".zip,application/zip" required>
+        <input id="config_archive" name="archive" type="file" accept=".zip,.enc,application/zip" required>
       </label>
       <label for="import_password">Betreiberpasswort bestätigen
         <input id="import_password" name="import_password" type="password" autocomplete="current-password" required>

@@ -1,0 +1,5 @@
+{% extends 'base.html' %}{% block content %}
+<h1>Einrichtung</h1><section><h2>Schritt {{ step }} von {{ steps|length }}</h2>
+<p>{{ steps[step-1][0] }}</p><p><a href="{{ url_for(steps[step-1][1]) }}">Jetzt öffnen</a></p>
+{% if step>1 %}<a href="?step={{ step-1 }}">Zurück</a>{% endif %}
+{% if step<steps|length %}<a href="?step={{ step+1 }}">Weiter</a>{% else %}<a href="{{ url_for('dashboard') }}">Zur Übersicht</a>{% endif %}</section>{% endblock %}

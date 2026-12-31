@@ -1,4 +1,6 @@
 import hmac
+import io
+from .vault import protect as crypt_archive
 import secrets
 import sqlite3
 import time
@@ -9,6 +11,8 @@ from pathlib import Path
 from flask import Flask, abort, flash, g, redirect, render_template, request, send_file, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from .administration import register, verify_factor
+from .dashboard import register_dashboard, active_calls
 from .activity import recent, write as log_activity
 from .call_log import recent as recent_calls
 from .calendar_diagnostics import last_failure as last_calendar_failure
@@ -46,7 +50,9 @@ def create_app(settings=None):
         return session["csrf"]
 
     def account_token(password_hash):
-        return hmac.digest(settings.secret.encode(), password_hash.encode(), "sha256").hex()
+        with db(settings.db) as con:
+            factor = con.execute("SELECT otp FROM security").fetchone()[0]
+        return hmac.digest(settings.secret.encode(), (password_hash + factor).encode(), "sha256").hex()
 
     def current_settings():
         if "operator_settings" not in g:
@@ -83,6 +89,8 @@ def create_app(settings=None):
                         return redirect(url_for("login"))
                     abort(401)
         if request.method == "POST":
+            if request.endpoint == "management":
+                request.max_content_length = 1024 * 1024
             if request.endpoint == "upload_config":
                 request.max_content_length = MAX_IMPORT_BYTES + 32 * 1024
             token = request.form.get("csrf", "")
@@ -92,6 +100,9 @@ def create_app(settings=None):
 
     @app.after_request
     def headers(response):
+        if request.method == "POST" and request.endpoint in ("save_settings","set_maintenance","upload_config","change_password","update","download_config") and response.status_code < 400:
+            with db(settings.db) as con:
+                con.execute("INSERT INTO journal(action) VALUES(?)", ("Verwaltungsanfrage · " + request.path,))
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
@@ -101,7 +112,8 @@ def create_app(settings=None):
     def health():
         with db(settings.db) as connection:
             for table in ("numbers", "admin", "attempts", "jobs", "operator_settings", "telephone_bookings",
-                          "cancellation_attempts", "notifications", "activity", "call_log"):
+                          "cancellation_attempts", "notifications", "activity", "call_log", "security", "profiles",
+                          "reservations", "outcomes", "groups_policy", "mail_text", "journal"):
                 connection.execute(f"SELECT * FROM {table} LIMIT 1").fetchone()
         return {"commit": commit}
 
@@ -110,16 +122,18 @@ def create_app(settings=None):
         if request.method == "POST":
             now = int(time.time())
             with admission(settings, "admin", allow_manual=True), db(settings.db) as connection:
+                connection.execute("BEGIN IMMEDIATE")
                 connection.execute("DELETE FROM attempts WHERE time < ?", (now - 300,))
                 if connection.execute("SELECT count(*) FROM attempts").fetchone()[0] >= 8:
                     return render_template("login.html", error="Zu viele Versuche. Bitte warte einige Minuten."), 429
                 row = connection.execute("SELECT password FROM admin WHERE id=1").fetchone()
-                if row and check_password_hash(row[0], request.form.get("password", "")):
+                if (row and check_password_hash(row[0], request.form.get("password", ""))
+                        and verify_factor(connection, request.form.get("otp", ""), now)):
                     connection.execute("DELETE FROM attempts")
                     session.clear()
                     session["auth"] = account_token(row[0])
                     session.permanent = True
-                    return redirect(url_for("index"))
+                    return redirect(url_for("dashboard"))
                 connection.execute("INSERT INTO attempts VALUES (?)", (now,))
             return render_template("login.html", error="Anmeldung fehlgeschlagen."), 401
         return render_template("login.html")
@@ -162,7 +176,7 @@ def create_app(settings=None):
 
     @app.get("/status/live")
     def live_activity():
-        return render_template("activity.html", activity=recent(current_settings())), 200, {"X-Sondercall-Fragment": "activity"}
+        return render_template("activity.html", activity=recent(current_settings()), active_count=active_calls(settings)), 200, {"X-Sondercall-Fragment": "activity"}
 
     @app.get("/calls")
     def calls_page():
@@ -305,6 +319,9 @@ def create_app(settings=None):
             admin = connection.execute("SELECT password FROM admin WHERE id=1").fetchone()
         return bool(admin and check_password_hash(admin[0], password))
 
+    register(app, current_settings, operator_password_is_valid)
+    register_dashboard(app, current_settings, operator_password_is_valid)
+
     @app.post("/settings/export")
     def download_config():
         try:
@@ -313,11 +330,12 @@ def create_app(settings=None):
                     flash("Betreiberpasswort für den Export ist falsch.")
                     return redirect(url_for("settings_page", _anchor="config-export"), code=303)
                 snapshot = export_config(settings)
+                data = crypt_archive(snapshot.getvalue(), request.form.get("archive_key",""))
         except (OSError, sqlite3.Error, ValueError):
             flash("Die Konfiguration konnte nicht exportiert werden.")
             return redirect(url_for("settings_page", _anchor="config-export"), code=303)
-        filename = datetime.now(current_settings().tz).strftime("sondercall-konfiguration-%Y-%m-%d.zip")
-        return send_file(snapshot, mimetype="application/zip", as_attachment=True, download_name=filename)
+        filename = datetime.now(current_settings().tz).strftime("sondercall-konfiguration-%Y-%m-%d.zip.enc")
+        return send_file(io.BytesIO(data), mimetype="application/octet-stream", as_attachment=True, download_name=filename)
 
     @app.post("/settings/import")
     def upload_config():
@@ -330,7 +348,14 @@ def create_app(settings=None):
             if not operator_password_is_valid(request.form.get("import_password", "")):
                 flash("Betreiberpasswort für den Import ist falsch.")
                 return redirect(back, code=303)
-            snapshot = import_config(settings, archive.stream)
+            stream = archive.stream
+            if archive.filename.endswith(".enc"):
+                try:
+                    stream = io.BytesIO(crypt_archive(stream.read(),request.form.get("archive_key",""),decrypt=True))
+                except ValueError as exc:
+                    flash(str(exc))
+                    return redirect(back,code=303)
+            snapshot = import_config(settings, stream)
         except ConfigImportError as error:
             flash(str(error))
         except (OSError, sqlite3.Error):

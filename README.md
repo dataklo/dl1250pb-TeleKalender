@@ -14,8 +14,8 @@ Einen dedizierten **unprivilegierten LXC mit Debian 13 (Trixie) oder Ubuntu 26.0
 
 1. In PuTTY den **Container** öffnen und als root anmelden.
 2. Die bereitgestellte Datei `dl1250pb-putty-install.sh` als Text öffnen, den gesamten Inhalt kopieren und in PuTTY einfügen. Das Skript enthält einen festen Projektstand aus `main` einschließlich Git-Historie. Internetzugang braucht es für Systempakete, Python-Abhängigkeiten, den Asterisk-Build und das Piper-Stimmarchiv.
-3. Wenn die Webverwaltung auf Port 80 ihren installierten Commit meldet, bei der Passwortabfrage ein neues Betreiberpasswort mit mindestens 12 Zeichen setzen und wiederholen. Ein bereits eingerichtetes Passwort wird beibehalten.
-4. Auf `http://CONTAINER-IP/` anmelden und unter **Einstellungen** [SIP](#sip-und-testanruf), [Nextcloud und SMTP](#nextcloud-und-smtp) einrichten. Anschließend die erste Rufnummer freigeben und den [Testanruf](#erster-testanruf) durchführen.
+3. Wenn die lokale Prüfung den installierten Commit meldet, bei der Passwortabfrage ein neues Betreiberpasswort mit mindestens 12 Zeichen setzen und wiederholen. Ein bereits eingerichtetes Passwort wird beibehalten.
+4. Auf `https://CONTAINER-IP/` anmelden und unter **Einstellungen** [SIP](#sip-und-testanruf), [Nextcloud und SMTP](#nextcloud-und-smtp) einrichten. Anschließend die erste Rufnummer freigeben und den [Testanruf](#erster-testanruf) durchführen.
 
 Auf einem Rechner mit dem Git-Checkout lässt sich die Einfügedatei für den aktuellen, eingecheckten Stand von `main` erzeugen.
 
@@ -57,25 +57,39 @@ cd /opt/sondercall/current
 runuser --pty -u sondercall-web -- sh -c 'umask 0007; exec .venv/bin/python -m sondercall.manage password'
 ~~~
 
-Die Verwaltung ist aus einem zugelassenen internen IPv4-Netz über `http://CONTAINER-IP/` auf **Port 80** erreichbar. Nginx erlaubt standardmäßig private IPv4-Netze und Loopback. In der Proxmox-Firewall TCP 80 gezielt für das eigene Verwaltungsnetz freigeben. Die [Nginx-Konfiguration](deploy/nginx-http.conf) liegt nach der Installation unter `/etc/nginx/sites-available/sondercall-http`. Für andere VPN-Adressbereiche die Freigaben dort lokal anpassen und nach `nginx -t` Nginx neu laden.
+Bei neuen Installationen ist die Verwaltung über `https://CONTAINER-IP/` auf Port 443 erreichbar. Nur das eigene Verwaltungsnetz in der Firewall freigeben. Port 80 leitet auf HTTPS um und lässt die lokale Dienstprüfung zu. Der Installer verwendet ein vorhandenes Zertifikatspaar unter `/etc/nginx/ssl/sondercall-fullchain.pem` und `/etc/nginx/ssl/sondercall.key`. Fehlt beides, erzeugt er ein selbstsigniertes Zertifikat für ein Jahr. Den angezeigten SHA-256-Fingerabdruck vor der ersten Anmeldung über die Containerkonsole vergleichen und das Zertifikat rechtzeitig erneuern. Für dauerhaften Betrieb empfiehlt sich eine vertrauenswürdige interne CA.
 
-Wenn der Zugang über SSH erfolgen soll, am eigenen Rechner einen Tunnel öffnen und anschließend im Browser http://127.0.0.1:8765/ aufrufen. Port 8765 ist hier der lokale Port am eigenen Rechner. Der Tunnel führt zum Port 80 des Containers.
+Für den SSH-Tunnel `ssh -N -L 8765:127.0.0.1:443 betreiber@container` und `https://127.0.0.1:8765/` verwenden.
 
-~~~sh
-ssh -N -L 8765:127.0.0.1:80 betreiber@container
-~~~
-
-Port 80 verwendet unverschlüsseltes HTTP. Für Zugriff außerhalb des vertrauenswürdigen Verwaltungsnetzes den SSH-Tunnel oder HTTPS nutzen. Für HTTPS die [Nginx-Vorlage](deploy/nginx.conf.example) mit tatsächlicher LAN-IP, internem DNS-Namen, erlaubtem Netz und einem vertrauten Serverzertifikat nach /etc/nginx/sites-available/sondercall übernehmen.
-
-~~~sh
-ln -s /etc/nginx/sites-available/sondercall /etc/nginx/sites-enabled/sondercall
-nginx -t
-systemctl reload nginx
-~~~
-
-In /etc/sondercall/config.toml für HTTPS `secure_cookie = true` setzen und den Webdienst neu starten. Danach die interne HTTPS-Adresse zum Anmelden verwenden. In der Proxmox-Firewall HTTPS auf das Verwaltungsnetz beschränken.
+Bei bestehenden Installationen bleiben Nginx-Dateien und Cookie-Einstellungen erhalten. Vor Aktivierung von 2FA die vorhandene Site auf TLS umstellen. Dazu das Zertifikatspaar bereitstellen, die bisherige Site sichern, [Nginx-Vorlage](deploy/nginx-http.conf) mit den eigenen Netzfreigaben übernehmen, `nginx -t && systemctl reload nginx` ausführen und HTTPS prüfen. Dann in `/etc/sondercall/config.toml` den Wert `secure_cookie = true` setzen und `systemctl restart sondercall-web` ausführen.
 
 Anmelden und eine Zuordnung aus Rufnummer, persönlichem Rufzeichen und Teilnehmer-E-Mail speichern. „Freigegeben“ markieren. Eine Nummer ist eindeutig. Mehrere Nummern können das gleiche Rufzeichen haben. Eine Zuordnung ohne E-Mail führt zu keiner persönlichen Bestätigung. Damit kann der Teilnehmer die am Telefon genannte Voraussetzung für die Nutzung nicht erfüllen.
+
+### Übersicht und Verwaltung ab Version 1.1
+
+Die **Übersicht** bietet einen Einrichtungsassistenten, SIP- und Systemstatus, laufende Gespräche, eine Suche nach Rufzeichen und Buchungsnummer sowie die nächsten 100 Treffer. Die Anzeige folgt dem hellen oder dunklen Systemdesign. Das Diagnose-ZIP enthält ausschließlich Versionsangaben, Dienstzustände und aggregierte Versandzahlen.
+
+Die Statistik beginnt mit dem Upgrade. Sie zählt bestätigte Telefonreservierungen nach Beginn in Ortszeit und zeigt die gesamte Dauer im Startmonat. Abgesagte Termine entfallen. Die Diagramme zu Wochentag und Uhrzeit verteilen die belegten Stunden auf den gewählten Zeitraum. Band und Betriebsart zählen pro angegebener Kombination. Buchungsversuche zählen ab Eingabebeginn. PDF, CSV und XLSX verwenden die gewählte Jahres- oder Monatsansicht. Externe Kalenderänderungen werden nicht synchronisiert. Die verbindliche Belegung steht in Nextcloud. Tatsächliche Funkzeiten werden nicht erfasst.
+
+Vor Beginn lassen sich Buchungen mit persönlicher Bestätigungsmail nach erneuter Passwortprüfung verschieben oder absagen. Eine Verschiebung behält die Buchungsnummer, prüft Überschneidungen und den ETag, liest den Eintrag zurück und stellt eine neue Bestätigung mit neuem Absagecode bereit. Bei unklarer Rückmeldung vor weiteren Änderungen Kalender und lokalen Stand vergleichen.
+
+Unter **Verwaltung** gelten Gruppenrechte, Sperren, Gültigkeitsdaten, maximale Dauer und Anzahl offener Termine pro Rufzeichen über alle Nummern hinweg. Die Gültigkeit betrifft den Zeitpunkt der telefonischen Aktion. CSV-Dateien benötigen UTF-8 und die Kopfzeile `Rufzeichen;Telefon;E-Mail`. Neue Nummern werden nach der Vorschau aktiv. Bereits bekannte oder wiederholte Rufnummern bleiben unverändert. Die Verwaltung zeigt die letzten 100 Journalereignisse. Anrufdaten werden nach der gewählten Frist gelöscht, höchstens 50 Einträge bleiben gespeichert.
+
+Für die Zwei-Faktor-Anmeldung mit dem Betreiberpasswort die Einrichtung starten, den Schlüssel geschützt in einer Authenticator-App als TOTP speichern und den aktuellen Code bestätigen. Nach Aktivierung mit dem nächsten Code neu anmelden. Der Schlüssel gehört in eine geschützte Sicherung. Die telefonische Buchung benötigt keine PIN.
+
+### HTML-Mails und S/MIME
+
+Für jede Buchungsmail lässt sich die Einleitung mit Platzhaltern anpassen. Mit `{buchungsdaten}` zwischen eigenem Begrüßungs- und Abschlusstext lässt sich die komplette Vorlage gestalten. HTML-Sonderzeichen werden maskiert. Buchungsnummer, Termine und Pflichtangaben bleiben erhalten. Nur die persönliche Mail enthält den Absagecode. Die Buchungsnummer entspricht der stabilen Kalender-UID.
+
+Für sichtbare digitale Signaturen ein gültiges S/MIME-Zertifikat mit der Adresse aus `smtp_from` und den passenden privaten PEM-Schlüssel im Container bereitstellen. Der Schlüssel muss für den Hintergrunddienst ohne interaktive Abfrage lesbar sein. Dateien außerhalb des Repositories halten. Als root bei der Ersteinrichtung aus einem geschützten Verzeichnis ausführen.
+
+~~~sh
+install -d -o sondercall-web -g sondercall -m 0500 /etc/sondercall/smime-neu
+install -o sondercall-web -g sondercall -m 0400 sender.pem sender.key /etc/sondercall/smime-neu/
+mv -T /etc/sondercall/smime-neu /etc/sondercall/smime
+~~~
+
+Ohne dieses Verzeichnis erfolgt der Versand unsigniert. Sobald es existiert, muss die Signatur gelingen. Bei einem Fehler bleiben die Mails in der Warteschlange. Nach der Korrektur den Status prüfen und gegebenenfalls den Wartungsmodus beenden. Signaturen bestätigen den Absender und die Integrität der Nachricht. Für die Vertrauensanzeige muss der Empfänger die Zertifikatskette anerkennen.
 
 ### Einstellungen im Web
 
@@ -159,7 +173,7 @@ Registrierung, eingehenden Kontext, Caller-ID, Sprache und DTMF einzeln testen. 
 
 ### Telefonablauf
 
-1. Von der hinterlegten Nummer anrufen. Die Begrüßung nennt das erkannte persönliche Rufzeichen. `9` startet eine neue Aktivierung, `8` führt zur Absage, `0` beendet den Anruf. Ab Taste `9` kann immer nur ein Anrufer einen Termin eingeben. Weitere Buchungsanrufe hören eine Besetztansage. Änderungen und Absagen vor Beginn per E-Mail gehen an qso@dl1250pb.de. DL1250PB erst nach der Bestätigung per E-Mail und nur im eingetragenen Zeitraum nutzen.
+1. Von der hinterlegten Nummer anrufen. Die Begrüßung nennt das erkannte persönliche Rufzeichen. `9` startet eine neue Aktivierung, `8` führt zur Absage, `0` beendet den Anruf. Mit `1` für heute oder `2` für morgen entfallen beide Datumsangaben. Für Buchungen über Mitternacht die `9` wählen. `*` erklärt die Bedienung und wiederholt die Frage. Ab Beginn der Buchung kann immer nur ein Anrufer einen Termin eingeben. Weitere Buchungsanrufe hören eine Besetztansage. Änderungen und Absagen vor Beginn per E-Mail gehen an qso@dl1250pb.de. DL1250PB erst nach der Bestätigung per E-Mail und nur im eingetragenen Zeitraum nutzen.
 2. Startdatum `TTMMJJ`, Startzeit `HHMM`, Enddatum `TTMMJJ`, Endzeit `HHMM` wählen. `JJ` bedeutet `20JJ`. Bei vollständiger Ziffernzahl ist keine Raute nötig. Vergangene Zeitpunkte und doppelte oder fehlende Stunden beim Zeitwechsel werden abgelehnt. Mehrtägige Buchungen und Jahreswechsel sind möglich.
 3. Optional das Band zweistellig und die Betriebsart einstellig wählen. `#` überspringt die jeweilige Angabe. Nach einer Kombination fügt `1` eine weitere hinzu, `#` führt zur Zusammenfassung.
 
@@ -173,7 +187,8 @@ Registrierung, eingehenden Kontext, Caller-ID, Sprache und DTMF einzeln testen. 
    | 80 m | 80 | QO100 | 99 |
 
    Betriebsarten `1` SSB, `2` CW, `3` FM, `4` FT8, `5` FT4, `6` sonstige digitale Betriebsarten (`DIGI` im Kalender), `7` SAT.
-4. `1` bestätigt verbindlich, `2` wiederholt die Eingabe, `0` bricht ab.
+4. `1` bestätigt verbindlich, `2` wiederholt die Eingabe, `0` bricht ab. Für Korrekturen wähle `3` (Startdatum), `4` (Startzeit), `5` (Enddatum), `6` (Endzeit) oder `7` (Band und Betriebsart neu eingeben). Weiterhin gültige Zeitangaben bleiben erhalten.
+5. Bei einer Überschneidung sucht das System den nächstmöglichen gleich langen Zeitraum mit Beginn innerhalb von 24 Stunden nach dem gewünschten Start. Bestätige den Vorschlag erneut mit `1`. Erst dann prüft das System die Verfügbarkeit erneut und trägt den Termin bei freiem Zeitraum ein.
 
 Die Kollisionsprüfung und das Schreiben erfolgen unter einer prozesssicheren Sperre, erst nach `1`. Vor dem Schreiben werden Freigabe und Uhrzeit erneut geprüft. Nicht lesbare Kalendereinträge verhindern eine neue Buchung. Absagen und leere Intervalle blockieren nicht. Eine lokale Sperre auf einer einzelnen aktiven Instanz kann manuelle CalDAV-Schreibzugriffe anderer Nutzer nicht koordinieren. Weitere Nutzer deshalb auf Leserechte beschränken. Manuelles Bearbeiten erfordert eine abgestimmte Wartungssperre und abgelaufene Gespräche.
 
@@ -212,6 +227,22 @@ sox aufnahme.wav -r 8000 -c 1 -b 16 -e signed-integer /tmp/sondercall-prompt.wav
 install -o root -g asterisk -m 0640 /tmp/sondercall-prompt.wav "/var/lib/sondercall-audio/recorded/$id.wav"
 ~~~
 
+## Überwachung und externe Sicherung
+
+Der Mail-Timer prüft etwa alle fünf Minuten SIP, Nextcloud, SMTP, freien Speicher, RAM und Zeitsynchronisation. Warnungen erscheinen in der Übersicht und werden bei Statusänderung an die Kalenderadresse gestellt. Bei SMTP-Ausfall wartet die E-Mail auf die Wiederherstellung. Im LXC auch die Uhr des Proxmox-Hosts prüfen.
+
+Für die tägliche verschlüsselte Sicherung einen eigenen externen Datenträger oder eine Netzwerkfreigabe unter `/mnt/sondercall-backup` einhängen. Als root einmalig initialisieren und einen Probelauf ausführen.
+
+~~~sh
+/usr/local/lib/sondercall/backup init
+systemctl start sondercall-backup.service
+/usr/local/lib/sondercall/backup list
+~~~
+
+Den Schlüssel `/root/.sondercall-backup-key` zusätzlich separat sichern. Ohne ihn sind die Restic-Snapshots unlesbar. Der Timer startet um 03:15 Uhr. Er sichert SQLite, Commit-ID, Serverkonfiguration einschließlich S/MIME-Schlüssel und eigene Ansagen. Er prüft das Repository, liest die SQLite-Datei zurück und vergleicht Inhalt und Integrität. Die Übersicht zeigt die letzten sieben Snapshots. Die Aufbewahrung auf dem externen Ziel selbst verwalten. Nextcloud benötigt eine eigene Sicherung.
+
+`/usr/local/lib/sondercall/backup restore` fragt die Snapshot-ID ab und stellt die geprüfte Kopie in einem neuen Verzeichnis unter `/var/backups` bereit. Vor dem Einspielen die Dienste anhalten und den Kalender abgleichen. Für eine frühere kompatible Softwareversion im geprüften Git-Checkout `bash deploy/restore-release.sh` verwenden. Der Assistent verlangt einen früheren Commit mit gleichem Schema und gleichen Systemdateien und verwendet den regulären Installer. Für abweichende Schemata die manuelle Rückkehr weiter unten beachten.
+
 ## Aktualisieren
 
 `repository` und `branch` in /etc/sondercall/config.toml sind auf das Projekt-Repository und `main` voreingestellt. Auch bei Installation per PuTTY bezieht der Update-Worker neue Stände von dort. Für öffentliche Repositories HTTPS verwenden. Bei privatem Repository `git@github.com:OWNER/REPO.git` und einen nur lesenden Deploy Key für genau dieses Repository setzen. Keine Schreibrechte für Dienstbenutzer vergeben. SSH-Hostschlüssel gegen offizielle Fingerabdrücke prüfen. [GitHub SSH-Fingerabdrücke](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints)
@@ -223,7 +254,7 @@ install -o root -g sondercall -m 0640 /PFAD/ZU/GEPRUEFTEN_HOST_KEYS /etc/sonderc
 systemctl restart sondercall-web sondercall-update
 ~~~
 
-1. Im Webinterface **Auf Updates prüfen** wählen, den angezeigten Ziel-Commit vergleichen und **Update installieren** klicken. Die Fortschrittsanzeige aktualisiert sich im offenen Tab.
+1. Im Webinterface **Auf Updates prüfen** wählen, Versionsnummer, Ziel-Commit und die letzten Änderungsmeldungen prüfen und **Update installieren** klicken. Die Fortschrittsanzeige aktualisiert sich im offenen Tab.
 2. Der getrennte Worker prüft zuerst die Systemdateien. Für ein Webupdate installiert er die Abhängigkeiten in einer eigenen virtuellen Umgebung und testet den Stand im Wartungsmodus. Vor der Aktivierung wartet er standardmäßig bis zu 180 Sekunden auf bereits laufende Gespräche und Schreibvorgänge.
 3. Nach SQLite-Backup und Migration schaltet er den aktiven Verweis atomar um, startet die Webverwaltung neu und vergleicht den laufenden Commit direkt über die lokale HTTP-Verbindung. Asterisk bleibt aktiv. Neue Aufrufe des AGI und Mailers verwenden danach den aktiven Stand.
 4. Bei „Bereits aktuell“ gibt es keinen Neustart. Bei einer fehlgeschlagenen Aktivierung wird der vorherige Stand samt SQLite-Backup wiederhergestellt und geprüft. Wenn der Rückfall selbst scheitert, bleiben Buchungen und Änderungen gesperrt und der Worker versucht es erneut. Nach einem Erfolg werden der aktive und der vorherige Release-Stand sowie die fünf jüngsten automatischen SQLite-Sicherungen behalten.
@@ -242,7 +273,7 @@ systemctl restart sondercall-web sondercall-update
 | /var/lib/sondercall-audio/ | Temporäre Dateien gehören Asterisk. Eigene Aufnahmen pflegt root. |
 | /var/lib/sondercall-sip/ | Status und Prüfzeitpunkt der SIP-Registrierung, ohne Kontodaten. |
 | /var/lib/sondercall-sip-config/ | Geschützte SIP-Sicherungen und Ergebnis der letzten Web-Übernahme. |
-| nginx und sondercall-sip-status.timer | Nginx stellt die Verwaltung auf Port 80 bereit. Der SIP-Timer liest den Registrierungsstatus als Asterisk-Benutzer. |
+| nginx und sondercall-sip-status.timer | Bei Neuinstallationen stellt Nginx die Verwaltung auf Port 443 bereit. Der SIP-Timer liest den Registrierungsstatus als Asterisk-Benutzer. |
 | sondercall-web und sondercall-mail | Web und Mail laufen als sondercall-web. |
 | sondercall-update und sondercall-asterisk | Getrennte Dienste als sondercall-update bzw. asterisk. |
 
@@ -254,9 +285,9 @@ journalctl -u nginx -u sondercall-web -u sondercall-update -u sondercall-mail -n
 
 ### Sicherung, Wartung und manueller Rückfall
 
-Unter **Einstellungen → Konfiguration exportieren** das Betreiberpasswort bestätigen und die ZIP-Datei herunterladen. Sie enthält die lokale `config.toml`, die wirksamen Einstellungen als JSON, Rufnummernzuordnungen, gespeicherte Web-SIP-Daten und eine Konfigurationsdatenbank mit Web-Einstellungen und Betreiberkonto. Im Export liegen Zugangsdaten. Für den Download den SSH-Tunnel oder internes HTTPS verwenden und die Datei geschützt aufbewahren.
+Unter **Einstellungen → Konfiguration exportieren** ein unabhängiges Sicherungskennwort ab zwölf Zeichen vergeben, das Betreiberpasswort bestätigen und die verschlüsselte ZIP-Datei (.enc) herunterladen. Sie enthält die lokale `config.toml`, die wirksamen Einstellungen als JSON, Rufnummernzuordnungen, gespeicherte Web-SIP-Daten und eine Konfigurationsdatenbank mit Web-Einstellungen und Betreiberkonto. Im Export liegen Zugangsdaten. Für den Download den SSH-Tunnel oder internes HTTPS verwenden und die Datei geschützt aufbewahren.
 
-Unter **Einstellungen → Konfiguration importieren** das zuvor exportierte ZIP wählen, Betreiberpasswort eingeben und die Übernahme bestätigen. Der Import ersetzt die Web-Einstellungen und Rufnummernzuordnungen. Enthaltene Web-SIP-Einstellungen werden zur Übernahme durch Asterisk vorgemerkt. Vor dem Import legt der Dienst eine geschützte ZIP-Sicherung im Verzeichnis `/var/lib/sondercall/config-import-backups/` ab. Beim Wechsel in einen neuen Container dort zuerst das Betreiberpasswort und den lokalen Dienstzugriff einrichten. Für ein vollständiges Rückspielen von Laufzeitdaten und manuell gepflegten Dateien siehe die folgenden Schritte.
+Unter **Einstellungen → Konfiguration importieren** die .enc-Datei mit Sicherungskennwort oder ein früheres ZIP wählen, Betreiberpasswort eingeben und die Übernahme bestätigen. Der Import ersetzt die Web-Einstellungen und Rufnummernzuordnungen. Enthaltene Web-SIP-Einstellungen werden zur Übernahme durch Asterisk vorgemerkt. Vor dem Import legt der Dienst eine geschützte ZIP-Sicherung im Verzeichnis `/var/lib/sondercall/config-import-backups/` ab. Beim Wechsel in einen neuen Container dort zuerst das Betreiberpasswort und den lokalen Dienstzugriff einrichten. Für ein vollständiges Rückspielen von Laufzeitdaten und manuell gepflegten Dateien siehe die folgenden Schritte.
 
 Für einen Export mit den tatsächlichen Asterisk-Dateien und der lokalen Projektkonfiguration als root im Container ausführen.
 

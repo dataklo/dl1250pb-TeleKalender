@@ -28,3 +28,13 @@ urllib3-future==2.25.907
 wassima==2.1.5
 Werkzeug==3.1.9
 x-wr-timezone==2.0.1
+pyotp==2.9.0
+openpyxl==3.1.5
+et-xmlfile==2.0.0
+fpdf2==2.8.4
+Pillow==12.1.1
+fonttools==4.61.1
+defusedxml==0.7.1
+cryptography==46.0.7
+cffi==2.0.0
+pycparser==3.0

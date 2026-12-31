@@ -1,7 +1,7 @@
 import hmac
 from datetime import datetime, timezone
 
-from .storage import Maintenance, active, db, lock
+from .storage import permitted, Maintenance, active, db, lock
 
 CODE_LENGTH = 6
 CODE_BLOCK = 3
@@ -31,7 +31,7 @@ def find_booking(settings, number, call, code, now):
         return None
 
 
-def cancel(settings, number, call, booking, *, now=None, store_factory=None):
+def cancel(settings, number, call, booking, *, now=None, store_factory=None, operator=False):
     from .booking import CalDAVStore, events, matches_telephone_event, require_no_fault
 
     now = now or (lambda: datetime.now(timezone.utc))
@@ -41,7 +41,9 @@ def cancel(settings, number, call, booking, *, now=None, store_factory=None):
         require_no_fault(settings)
         current = connection.execute("SELECT * FROM telephone_bookings WHERE uid=?", (uid,)).fetchone()
         if (current != booking or current["number"] != number or current["call"] != call
-                or current["cancelled"] or current["starts"] <= now().timestamp() or active(settings.db, number) != call):
+                or current["cancelled"] or current["starts"] <= now().timestamp() or (not operator and active(settings.db, number) != call)):
+            return "unavailable"
+        if not operator and not permitted(settings.db, call, "cancel", now().timestamp()):
             return "unavailable"
         start = datetime.fromtimestamp(current["starts"], timezone.utc)
         end = datetime.fromtimestamp(current["ends"], timezone.utc)

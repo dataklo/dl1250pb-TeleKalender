@@ -4,16 +4,16 @@ import signal
 import sys
 import tempfile
 from contextlib import ExitStack
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from .activity import write as log_activity
-from .booking import UTC, book, parse_date, parse_time
+from .booking import UTC, alternative, book, parse_date, parse_time
 from .call_log import write as log_call
 from .cancellation import CODE_BLOCK, cancel, find_booking
 from .operations import report
 from .settings import Settings
-from .storage import Maintenance, active, admission, lock, normalize
+from .storage import Maintenance, active, db, admission, lock, normalize, permitted
 from .voice import PromptVoice
 
 SPOKEN_QSO = "Q S O ät D L eins zwei fünf null P B Punkt D E"
@@ -87,7 +87,7 @@ class AGI:
         match = re.fullmatch(r"200 result=([0-9*#]*)(?: (.*))?", response)
         if not match or self.hung_up:
             raise Hangup
-        if match[2] == "(timeout)":
+        if match[2] == "(timeout)" and match[1] != "*":
             return ""
         return match[1] or "#"
 
@@ -141,6 +141,12 @@ def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now
     def field(prompt, size, validate, *, skip=False):
         for _ in range(settings.attempts):
             digits = phone.digits(prompt, size)
+            if digits == "*":
+                phone.say("Hilfe. Heute mit eins, morgen mit zwei oder ein anderes Datum mit neun im Hauptmenü. "
+                          "Datum mit je zwei Ziffern für Tag, Monat und Jahr. Uhrzeit in Ortszeit, zum Beispiel "
+                          "eins vier drei null für vierzehn Uhr dreißig. Raute überspringt Band oder Betriebsart. "
+                          "Bei der Zusammenfassung kannst du mit drei bis sieben einzelne Angaben ändern.")
+                digits = phone.digits(prompt, size)
             if len(digits) != size and not (skip and digits == "#"):
                 phone.say("Die Eingabe war unvollständig oder die Eingabezeit ist abgelaufen.")
                 continue
@@ -179,12 +185,16 @@ def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now
                 return
             address = spoken_email(settings.contact or "qso@dl1250pb.de")
             intro = (f"Hallo {spell(call)}. Zum Eintragen neuer Aktivierungen unter deinem Rufzeichen "
-                     f"drücke bitte die neun. Zum Absagen mit deinem Absagecode drücke die acht. "
+                     f"drücke für heute eins, für morgen zwei, für freie Datumswahl die neun. Hilfe mit Stern. Zum Absagen mit deinem Absagecode drücke die acht. "
                      f"Für Änderungen oder Absagen vor Beginn schreibe per E-Mail an {address}. "
                      f"Du darfst {spell(settings.special)} erst nutzen, wenn deine Bestätigung per E-Mail eingetroffen ist, "
                      "und nur während des in den Kalendern eingetragenen Zeitraums.")
             choice = field(intro, 1, entry_choice)
             if choice == "0":
+                return
+            action = "cancel" if choice == "8" else "booking"
+            if not permitted(settings.db, call, action, now().timestamp()):
+                phone.say("Die Freigabe oder Buchungsgrenze erlaubt diese Aktion derzeit nicht.")
                 return
             if choice == "8":
                 for _ in range(settings.attempts):
@@ -227,40 +237,76 @@ def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now
                 return
             log_activity(settings, "Telefonische Reservierung begonnen")
             call_locks.callback(log_activity, settings, "Telefonische Eingabe beendet")
+            outcome = "abgebrochen"
+
+            def record_outcome():
+                with db(settings.db) as con:
+                    con.execute("INSERT INTO outcomes(result) VALUES(?)", (outcome,))
+
+            call_locks.callback(record_outcome)
             phone.say(f"Wann möchtest du {spell(settings.special)} nutzen?")
-            while True:
-                first = field("Bitte gib das Startdatum sechsstellig ein: Tag, Monat, Jahr.", 6,
-                              lambda digits: valid_day(digits, now().astimezone(settings.tz).date()))
+            first = last = start = end = details = None
+            if choice in ("1", "2"):
+                first = last = now().astimezone(settings.tz).date() + timedelta(days=int(choice)-1)
                 phone.say(spoken_date(first))
-                start = field("Bitte gib die Startzeit vierstellig in Ortszeit ein.", 4,
-                              lambda digits: clock(first, digits, now(), "Der Beginn liegt in der Vergangenheit.", True))
-                last = field("Bitte gib das Enddatum sechsstellig ein: Tag, Monat, Jahr.", 6,
-                             lambda digits: valid_day(digits, first))
-                phone.say(spoken_date(last))
-                end = field("Bitte gib die Endzeit vierstellig in Ortszeit ein.", 4,
-                            lambda digits: clock(last, digits, start, "Das Ende muss nach dem Beginn liegen."))
-                details = []
-                while True:
-                    band = option("das Band", BANDS)
-                    mode = option("die Betriebsart", MODES)
-                    if not band and not mode:
-                        break
-                    pair = ", ".join(value for value in (band, mode) if value)
-                    if pair not in details:
-                        details.append(pair)
-                    if field("Weitere Band- und Betriebsart-Angabe mit eins. Weiter mit Raute.", 1,
-                             additional, skip=True) == "#":
-                        break
+
+            def read_clock(day, previous, label, minimum, message, inclusive=False):
+                def validate(digits):
+                    return clock(day, digits, minimum(), message, inclusive)
+                if previous is not None:
+                    try:
+                        return validate(previous.astimezone(settings.tz).strftime("%H%M"))
+                    except ValueError as error:
+                        phone.say(str(error))
+                return field(f"Bitte gib die {label} vierstellig in Ortszeit ein.", 4, validate)
+
+            while True:
+                if first is None:
+                    first = field("Bitte gib das Startdatum sechsstellig ein: Tag, Monat, Jahr.", 6,
+                                  lambda digits: valid_day(digits, now().astimezone(settings.tz).date()))
+                    phone.say(spoken_date(first))
+                start = read_clock(first, start, "Startzeit", now, "Der Beginn liegt in der Vergangenheit.", True)
+                if last is None or last < first:
+                    last = field("Bitte gib das Enddatum sechsstellig ein: Tag, Monat, Jahr.", 6,
+                                 lambda digits: valid_day(digits, first))
+                    phone.say(spoken_date(last))
+                end = read_clock(last, end, "Endzeit", lambda: start, "Das Ende muss nach dem Beginn liegen.")
+                if details is None:
+                    details = []
+                    while True:
+                        band = option("das Band", BANDS)
+                        mode = option("die Betriebsart", MODES)
+                        if not band and not mode:
+                            break
+                        pair = ", ".join(value for value in (band, mode) if value)
+                        if pair not in details:
+                            details.append(pair)
+                        if field("Weitere Band- und Betriebsart-Angabe mit eins. Weiter mit Raute.", 1,
+                                 additional, skip=True) == "#":
+                            break
                 phone.say(f"{spell(call)}. Von {spoken_time(start, settings.tz)} bis {spoken_time(end, settings.tz)}.")
                 if details:
                     phone.say(". ".join(", ".join(spoken_option(value) for value in pair.split(", "))
                                         for pair in details))
-                choice = field("Zum verbindlichen Reservieren drücke 1. Zur erneuten Eingabe drücke 2. Zum Abbrechen drücke 0.", 1, confirmation)
-                if choice == "2":
+                choice = field("Zum verbindlichen Reservieren drücke 1. Zur erneuten Eingabe drücke 2. "
+                               "Ändern mit 3 für Startdatum, 4 für Startzeit, 5 für Enddatum, "
+                               "6 für Endzeit oder 7 für Band und Betriebsart. Abbrechen mit 0.", 1, confirmation)
+                if choice in "234567":
+                    if choice in "23":
+                        first = None
+                    if choice in "24":
+                        start = None
+                    if choice in "25":
+                        last = None
+                    if choice in "26":
+                        end = None
+                    if choice in "27":
+                        details = None
                     continue
                 if choice == "0" or phone.hung_up:
                     return
                 result = reserve(settings, number, call, start, end, details=tuple(details))
+                outcome = result
                 if result == "technical":
                     report(settings.state, "calendar_error")
                 log_activity(settings, {
@@ -270,6 +316,18 @@ def conversation(phone, settings, caller, reserve=book, now=lambda: datetime.now
                     "invalid": "Reservierung abgewiesen · Zeitraum ungültig",
                     "denied": "Reservierung abgewiesen · Freigabe fehlt",
                 }[result])
+                if result == "collision":
+                    try:
+                        suggestion = alternative(settings, start, end, now())
+                    except Exception:
+                        phone.say("Der Zeitraum ist belegt. Die Suche nach einer Alternative ist fehlgeschlagen.")
+                        return
+                    if suggestion:
+                        start, end = suggestion
+                        first = start.astimezone(settings.tz).date()
+                        last = end.astimezone(settings.tz).date()
+                        phone.say("Der Zeitraum ist belegt. Ich schlage stattdessen folgenden Termin vor.")
+                        continue
                 phone.say({
                     "success": ("Deine Reservierung wurde erfolgreich eingetragen. "
                                 f"Du darfst {spell(settings.special)} erst nach Eingang der Bestätigung per E-Mail "
@@ -292,7 +350,7 @@ def valid_day(digits, minimum):
 
 
 def entry_choice(digit):
-    if digit not in ("9", "8", "0"):
+    if digit not in ("9", "8", "0", "1", "2"):
         raise ValueError("Bitte drücke neun für eine neue Aktivierung, acht zum Absagen oder null zum Auflegen.")
     return digit
 
@@ -316,8 +374,8 @@ def additional(digit):
 
 
 def confirmation(digit):
-    if digit not in ("0", "1", "2"):
-        raise ValueError("Bitte drücke 0, 1 oder 2.")
+    if digit not in tuple("01234567"):
+        raise ValueError("Bitte wähle eine Taste von null bis sieben.")
     return digit
 
 

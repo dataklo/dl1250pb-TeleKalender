@@ -1,0 +1,34 @@
+{% extends 'base.html' %}{% block content %}
+{% macro fields(op) %}<input type="hidden" name="csrf" value="{{ csrf() }}"><input type="hidden" name="op" value="{{ op }}">{% endmacro %}
+<h1>Verwaltung</h1>
+{% if preview %}<section><h2>Vorschau</h2>
+{% for call,phone,email,duplicate in preview %}<p>{{ call }} · {{ phone }} · {{ email }} · {{ 'Duplikat, überspringen' if duplicate else 'Neu' }}</p>{% endfor %}
+<form method="post">{{ fields('import') }}<textarea hidden name="data">{{ data }}</textarea><button>Neue Nummern freischalten</button></form></section>{% endif %}
+<div class="layout"><div>
+<section><h2>Freigaben pro Rufzeichen</h2>
+<p>Grenzen gelten für alle zugehörigen Nummern. Null bedeutet unbegrenzt. Auch die einzelne Nummer muss aktiv sein.</p>
+{% for p in profiles %}<details><summary>{{ p.call }} · {{ p.group_name or 'Standard' }} {% if p.enabled == 0 %}· gesperrt{% endif %}<br>{{ p.phones }}</summary>
+<form method="post">{{ fields('profile') }}<input type="hidden" name="call" value="{{ p.call }}">
+<label>Gruppe<select name="group">{% for g in groups %}<option {% if g.name == (p.group_name or 'Standard') %}selected{% endif %}>{{ g.name }}</option>{% endfor %}</select></label>
+<label>Freigabe ab<input type="date" name="from" value="{{ day(p.valid_from) }}"></label>
+<label>Bis einschließlich<input type="date" name="until" value="{{ day(p.valid_until,-1) }}"></label>
+<label>Max. Minuten pro Termin<input type="number" min="0" name="minutes" value="{{ p.max_minutes or 0 }}" required></label>
+<label>Max. offene Termine<input type="number" min="0" name="count" value="{{ p.max_open or 0 }}" required></label>
+<label class="check"><input type="checkbox" name="enabled" {% if p.enabled != 0 %}checked{% endif %}>Freigeschaltet</label><button>Speichern</button></form></details>{% endfor %}</section>
+<section><h2>Gruppenrechte</h2>
+{% for g in groups %}<p>{{ g.name }} · {{ 'Buchen' if g.allow_booking else 'Keine Buchung' }} · {{ 'Absagen' if g.allow_cancel else 'Keine Absage' }}</p>{% endfor %}
+<form method="post">{{ fields('group') }}<label>Neue oder bestehende Gruppe<input required name="group" maxlength="48"></label>
+<label class="check"><input type="checkbox" name="booking">Buchen</label><label class="check"><input type="checkbox" name="cancel">Absagen</label><button>Rechte setzen</button></form></section>
+<section><h2>CSV-Import</h2><p>UTF-8 mit Kopfzeile Rufzeichen;Telefon;E-Mail</p>
+<form method="post" enctype="multipart/form-data">{{ fields('preview') }}<input type="file" name="csv" required><button>Vorschau prüfen</button></form></section>
+<section><h2>Mailvorlagen</h2><p>Einleitung mit {rufzeichen}, {sondercall}, {beginn}, {ende} und {buchungsnummer}. Für eine eigene Anrede und Grußformel schreibe den Text um den Platzhalter {buchungsdaten} herum. Leer lassen für den Standard. Buchungsdaten und Sicherheitsangaben bleiben erhalten.</p>
+{% for key,label in subjects.items() %}<details><summary>{{ label }}</summary><form method="post">{{ fields('mail') }}<input type="hidden" name="kind" value="{{ key }}"><textarea aria-label="Einleitung" name="body" rows="6" maxlength="3000">{{ templates.get(key,'') }}</textarea><button>Speichern</button></form></details>{% endfor %}</section>
+</div><aside><section><h2>Zweiter Faktor für Betreiber</h2>
+{% if session.setup_key %}<p>Schlüssel in der Authenticator-App als TOTP hinzufügen und mit dem aktuellen Code bestätigen.</p><code>{{ session.setup_key }}</code>{% endif %}
+<form method="post">{{ fields('disable' if factor else 'enable' if session.setup_key else 'prepare') }}
+<label>Betreiberpasswort<input type="password" name="password" required></label>
+{% if factor or session.setup_key %}<label>Authenticator-Code<input name="otp" required inputmode="numeric"></label>{% endif %}
+<button>{{ 'Deaktivieren' if factor else 'Aktivieren' if session.setup_key else 'Einrichtung starten' }}</button></form></section>
+<section><h2>Anrufliste</h2><form method="post">{{ fields('retention') }}<label>Löschen nach Tagen (max. 50 Einträge)<input name="days" type="number" min="1" max="365" value="{{ days }}"></label><button>Speichern</button></form></section>
+<section><h2>Änderungsverlauf · UTC</h2>{% for at,action in audit %}<p><small>{{ at }}</small><br>{{ action }}</p>{% endfor %}</section></aside></div>
+{% endblock %}
